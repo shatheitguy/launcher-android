@@ -87,7 +87,7 @@ class NavGestureService : AccessibilityService() {
         lp.flags = if (ime) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
-        if (stripIsBar) NavBar.heightDp = if (ime) 0 else BAR_DP
+        if (stripIsBar) NavBar.heightDp = if (ime) 0 else (lp.height / resources.displayMetrics.density).toInt()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -108,12 +108,22 @@ class NavGestureService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /**
+     * Phones still draw Android's own 3-button bar (tablets leave it to the removed launcher), so
+     * Home's bar is at least as tall as that one and covers it completely.
+     */
+    private fun barHeightPx(): Int {
+        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val system = if (id != 0) resources.getDimensionPixelSize(id) else 0
+        return maxOf((BAR_DP * resources.displayMetrics.density).toInt(), system)
+    }
+
     private fun addStrip(bar: Boolean) {
         if (strip != null) return
         val wm = getSystemService(WindowManager::class.java)
         // Gestures: about the height of the system's own gesture area, so a thumb starting a little
         // above the very edge still lands on it. Buttons: the usual navigation bar height.
-        val h = ((if (bar) BAR_DP else 34) * resources.displayMetrics.density).toInt()
+        val h = if (bar) barHeightPx() else (34 * resources.displayMetrics.density).toInt()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -134,7 +144,7 @@ class NavGestureService : AccessibilityService() {
         stripIsBar = bar
         keyboardShown = false
         updateForKeyboard()
-        NavBar.heightDp = if (bar) BAR_DP else 0
+        NavBar.heightDp = if (bar) (h / resources.displayMetrics.density).toInt() else 0
     }
 
     /**
@@ -322,12 +332,24 @@ class NavGestureService : AccessibilityService() {
         }
         private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(50, 255, 255, 255) }
         private val back = Paint().apply { color = Color.argb(110, 0, 0, 0) }
+        /** Android's own buttons are drawn underneath: cover them fully. */
+        private var systemBarBelow = false
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            systemBarBelow = Build.VERSION.SDK_INT >= 30 && runCatching {
+                getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom > 0
+            }.getOrDefault(false)
+            invalidate()
+        }
         private var pressed = -1
         private val gap get() = 96 * d
 
         private fun centerX(i: Int) = width / 2f + (i - 1) * gap
 
         override fun onDraw(canvas: Canvas) {
+            back.color = if (systemBarBelow) Color.rgb(12, 12, 14) else Color.argb(110, 0, 0, 0)
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), back)
             val cy = height / 2f
             val s = 9 * d

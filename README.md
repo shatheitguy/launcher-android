@@ -5,6 +5,7 @@ search, folders, edit mode with drag-and-drop, notification badges, widgets and 
 wallpapers. Original code and artwork; app icons come from your installed apps.
 
 **Download:** the latest APK is on the [Releases](https://github.com/shatheitguy/launcher-android/releases/latest) page.
+**Website:** https://shatheitguy.github.io/launcher-android/
 
 ## Features
 - Pages of apps with a dock (4 on phones, 6 on tablets); swipe past the last page for the App Library
@@ -17,6 +18,10 @@ wallpapers. Original code and artwork; app icons come from your installed apps.
 - Home's own widgets: Weather (Open-Meteo, after you allow location), Calendar, Clock and Batteries; plus any Android widget (Small / Medium / Large)
 - Original iOS-style icons for generically named apps (Phone, Clock, Camera…); branded apps keep their own logos; third-party icon packs supported
 - Notification badges (after allowing notification access)
+- Light and dark icons (Automatic, Light or Dark): dark mode puts every icon on the same dark tile
+- Recent apps as big cards with a picture of each app's last screen; swipe a card up to close it, or Clear all
+- Its own navigation, so it can replace the system launcher completely: swipe up for Home, swipe up and hold for Recent apps, swipe sideways for the previous app; in 3-button mode Home draws Back, Home and Recents (press Home twice for Recent apps too). Turn on **Home gestures** in Accessibility
+- Clone profile ("Dual apps"): only chat apps such as WhatsApp, Messenger and Telegram show their second copy
 - Survives rotation and process death: the layout is saved to disk on every change
 
 ## Build
