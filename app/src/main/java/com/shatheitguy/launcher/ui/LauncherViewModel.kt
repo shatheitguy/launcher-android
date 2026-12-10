@@ -49,6 +49,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
     val widgets = Widgets(app)
     val weather = com.shatheitguy.launcher.data.WeatherSource(app)
     private val store = LayoutStore(app, viewModelScope)
+    val updates = com.shatheitguy.launcher.data.UpdateCenter(app, viewModelScope, prefs)
 
     var layout by mutableStateOf<HomeLayout?>(null)
         private set

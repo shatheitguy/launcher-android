@@ -106,7 +106,7 @@ data class PageRequest(val page: Int, val nonce: Int, val animate: Boolean = tru
 
 /** Everything on screen that isn't the saved layout: overlays, edit mode, the drag in progress. */
 @Stable
-class UiState(private val vm: LauncherViewModel) {
+class UiState(val vm: LauncherViewModel) {
     /** The item settling into place after a drop, if any. */
     var landing by mutableStateOf<Landing?>(null)
 
@@ -129,6 +129,13 @@ class UiState(private val vm: LauncherViewModel) {
     var alert by mutableStateOf<AlertState?>(null)
     var widgetPicker by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
+    /** Which settings page is showing (see [SettingsPage]). */
+    var settingsPage by mutableStateOf(SettingsPage.MAIN)
+    /** The menu under the + button in edit mode. */
+    var editMenu by mutableStateOf(false)
+    var editPages by mutableStateOf(false)
+    /** "Lock Home Screen Layout": no edit mode, no dragging. */
+    var locked by mutableStateOf(false)
     var drag by mutableStateOf<DragSession?>(null)
         private set
 
@@ -143,11 +150,11 @@ class UiState(private val vm: LauncherViewModel) {
 
     val anyOverlay: Boolean
         get() = openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null ||
-            alert != null || widgetPicker || settingsOpen
+            alert != null || widgetPicker || settingsOpen || editPages || editMenu
 
     /** Wallpaper/home blur: on whenever something sits on top of the Home Screen. */
     val blurHome: Boolean by derivedStateOf {
-        openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen
+        openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen || editPages
     }
 
     fun requestPage(page: Int, animate: Boolean = true) {
@@ -178,7 +185,9 @@ class UiState(private val vm: LauncherViewModel) {
             drag != null -> cancelDrag()
             alert != null -> alert = null
             menu != null -> menu = null
-            settingsOpen -> settingsOpen = false
+            editMenu -> editMenu = false
+            settingsOpen -> if (settingsPage != SettingsPage.MAIN) settingsPage = SettingsPage.MAIN else settingsOpen = false
+            editPages -> editPages = false
             widgetPicker -> widgetPicker = false
             renamingFolder -> renamingFolder = false
             openFolderId != null -> closeFolder()
@@ -196,7 +205,7 @@ class UiState(private val vm: LauncherViewModel) {
     fun home(alreadyOnHome: Boolean) {
         val hadSomething = anyOverlay || jiggle || librarySearch || drag != null
         cancelDrag()
-        alert = null; menu = null; settingsOpen = false; widgetPicker = false
+        alert = null; menu = null; settingsOpen = false; widgetPicker = false; editPages = false; editMenu = false
         renamingFolder = false; openFolderId = null; libraryGroup = null; searchOpen = false; switcherOpen = false
         librarySearch = false; jiggle = false
         if (alreadyOnHome && !hadSomething) requestPage(0)
@@ -220,6 +229,7 @@ class UiState(private val vm: LauncherViewModel) {
     // ---- drag and drop ----
 
     fun startDrag(item: HomeItem, pointer: Offset, itemBounds: Rect, fromLibrary: Boolean, ghost: ImageBitmap? = null) {
+        if (locked) return
         val l = vm.layout ?: return
         menu = null
         jiggle = true

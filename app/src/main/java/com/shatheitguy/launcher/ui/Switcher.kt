@@ -43,7 +43,12 @@ import androidx.compose.ui.unit.sp
 import com.shatheitguy.launcher.data.AppInfo
 import com.shatheitguy.launcher.data.RecentApps
 import com.shatheitguy.launcher.data.Snapshots
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import com.shatheitguy.launcher.core.CardSwipe
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -129,7 +134,6 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                         // Closing the last card goes straight back to the Home Screen.
                         if (recent!!.isEmpty()) ui.switcherOpen = false
                     },
-                    onClearAll = { recent!!.forEach { close(it.pkg) }; Snapshots.clearAll(context); recent = emptyList(); ui.switcherOpen = false },
                 )
             }
         }
@@ -143,7 +147,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
 @Composable
 private fun SwitcherCarousel(
     vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>,
-    onClose: (String) -> Unit, onClearAll: () -> Unit,
+    onClose: (String) -> Unit,
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardH = maxHeight * 0.60f
@@ -155,22 +159,15 @@ private fun SwitcherCarousel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(apps, key = { it.key }) { app ->
-                SwitcherCard(vm, ui, host, app, cardW, cardH, Modifier.animateItem()) { onClose(app.pkg) }
-            }
-            item(key = "clear-all") {
-                val p = palette()
-                val shape = RoundedCornerShape(50)
-                BasicText(
-                    "Clear all",
-                    Modifier
-                        .animateItem()
-                        .padding(start = 8.dp, end = 24.dp)
-                        .background(Color.Black.copy(alpha = if (p.dark) 0.30f else 0.12f), shape)
-                        .glass(shape, p.glass, p.glassBorder)
-                        .clickable(onClick = onClearAll)
-                        .padding(horizontal = 26.dp, vertical = 14.dp),
-                    style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                )
+                SwitcherCard(
+                    vm, ui, host, app, cardW, cardH,
+                    // Neighbours slide into the gap briskly; the closed card is already gone.
+                    Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 700f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold),
+                        fadeOutSpec = null,
+                    ),
+                ) { onClose(app.pkg) }
             }
         }
     }
@@ -182,7 +179,10 @@ private fun SwitcherCard(
     w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, modifier: Modifier, onClose: () -> Unit,
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val lift = remember { androidx.compose.animation.core.Animatable(0f) }
+    // The card's lift follows the finger directly (no animation in the way); letting go hands
+    // the finger's speed to the fly-off or spring-back.
+    var lift by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val hPx = with(density) { h.toPx() }
     val shot = Snapshots.shots[app.pkg]
@@ -190,25 +190,59 @@ private fun SwitcherCard(
     Column(
         modifier
             .width(w)
-            .graphicsLayer {
-                translationY = lift.value
-                alpha = 1f - (-lift.value / hPx).coerceIn(0f, 1f) * 0.8f
-            }
             .pointerInput(app.key) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            if (lift.value < -hPx * 0.28f) {
-                                lift.animateTo(-hPx * 1.4f, androidx.compose.animation.core.tween(220))
-                                onClose()
-                            } else lift.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.75f))
+                val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Decide the direction first: mostly sideways belongs to the carousel (left
+                    // untouched so it scrolls), mostly upward or downward moves this card.
+                    var total = androidx.compose.ui.geometry.Offset.Zero
+                    var mine = false
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val c = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (!c.pressed || c.isConsumed) return@awaitEachGesture
+                        total += c.positionChange()
+                        if (total.getDistance() > slop) {
+                            mine = kotlin.math.abs(total.y) > kotlin.math.abs(total.x) * 1.2f
+                            break
                         }
-                    },
-                    onDragCancel = { scope.launch { lift.animateTo(0f) } },
-                ) { change, dy ->
-                    change.consume()
-                    scope.launch { lift.snapTo((lift.value + dy).coerceAtMost(hPx * 0.06f)) }
+                    }
+                    if (!mine) return@awaitEachGesture
+                    settling?.cancel()
+                    tracker.resetTracking()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    val ok = verticalDrag(down.id) { c ->
+                        c.consume()
+                        tracker.addPosition(c.uptimeMillis, c.position)
+                        val dy = c.positionChange().y
+                        // Up moves 1:1; down resists, like pulling against a rubber band.
+                        val next = lift + if (lift + dy > 0f) dy * 0.25f else dy
+                        lift = next.coerceAtMost(hPx * 0.08f)
+                    }
+                    val v = if (ok) tracker.calculateVelocity().y else 0f
+                    val from = lift
+                    settling = scope.launch {
+                        if (ok && CardSwipe.closes(from, v, hPx, density.density)) {
+                            val to = -hPx * 1.25f
+                            val ms = CardSwipe.flyMillis(from - to, v)
+                            androidx.compose.animation.core.animate(from, to, v,
+                                androidx.compose.animation.core.tween(ms, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { x, _ -> lift = x }
+                            onClose()
+                        } else {
+                            androidx.compose.animation.core.animate(from, 0f, v,
+                                androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 600f)) { x, _ -> lift = x }
+                        }
+                    }
                 }
+            }
+            .graphicsLayer {
+                translationY = lift
+                val frac = (-lift / hPx).coerceIn(0f, 1f)
+                scaleX = 1f - frac * 0.06f
+                scaleY = scaleX
+                alpha = 1f - frac * 0.5f
             },
     ) {
         androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {

@@ -353,7 +353,7 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
                 if (app != null) system += MenuRow("App Info", Icons.Filled.Info) { close(); host.appInfo(app, menu.bounds) }
                 if (app?.canUninstall == true) system += MenuRow("Delete App", Icons.Filled.Delete, destructive = true) { close(); host.uninstall(app) }
             } else {
-                system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
+                if (!ui.locked) system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
                 if (app != null) system += MenuRow("App Info", Icons.Filled.Info) { close(); host.appInfo(app, menu.bounds) }
                 system += MenuRow("Remove App", Icons.Filled.Close, destructive = true) {
                     close(); ui.alert = AlertState.RemoveApp(item, inFolder = menu.source == MenuSource.FOLDER, onHome = true)
@@ -362,10 +362,10 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
         }
         is FolderItem -> {
             system += MenuRow("Rename", Icons.Filled.Create) { close(); ui.openFolder(item, menu.bounds); ui.renamingFolder = true }
-            system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
+            if (!ui.locked) system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
         }
         is WidgetItem -> {
-            system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
+            if (!ui.locked) system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
             val grid = vm.spec?.grid
             WidgetSize.entries.filter { grid == null || (it.cols <= grid.cols && it.rows <= grid.rows) }.forEach { size ->
                 val label = size.name.lowercase().replaceFirstChar { it.uppercase() }

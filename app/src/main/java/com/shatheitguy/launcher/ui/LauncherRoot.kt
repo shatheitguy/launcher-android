@@ -181,6 +181,10 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         com.shatheitguy.launcher.nav.NavBar.heightDp.dp,
     )
 
+    val locked by vm.prefs.lockLayout.collectAsState()
+    LaunchedEffect(locked) { ui.locked = locked; if (locked) ui.jiggle = false }
+    LaunchedEffect(Unit) { vm.updates.autoCheck() }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val spec = GridSpec.forScreen(maxWidth.value, maxHeight.value, config.smallestScreenWidthDp.toFloat())
         LaunchedEffect(spec) { vm.updateSpec(spec) }
@@ -317,7 +321,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
 
             if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
 
-            if (ui.jiggle && !dragging && !ui.anyOverlay) EditBar(ui, m)
+            if (ui.jiggle && !dragging && (!ui.anyOverlay || ui.editMenu)) EditBar(ui, m)
             DefaultHomeBanner(host, m, visible = !ui.jiggle && !ui.anyOverlay && host.showDefaultHomeHint && pagerState.currentPage < homePages)
 
             FolderOverlay(vm, ui, host, m, jiggleTime)
@@ -325,8 +329,11 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             SearchOverlay(vm, ui, host, m)
             SwitcherOverlay(vm, ui, host, m)
             ContextMenuOverlay(vm, ui, host, m)
+            EditMenu(ui, m)
+            if (ui.editPages) EditPagesSheet(vm, ui, m)
             if (ui.widgetPicker) WidgetPicker(vm, ui, host, m)
-            if (ui.settingsOpen) SettingsSheet(vm, ui, host, m)
+            if (ui.settingsOpen) SettingsScreen(vm, ui, host, m)
+            UpdateCard(vm)
             AlertOverlay(vm, ui, host, m)
 
             DragGhost(vm, ui, m)
@@ -375,7 +382,7 @@ private fun HomePage(
             .homeBackground(
                 ui,
                 onTap = { if (ui.jiggle) ui.jiggle = false },
-                onLongPress = { if (!ui.jiggle) { host.haptic(); ui.jiggle = true } },
+                onLongPress = { if (!ui.jiggle && !ui.locked) { host.haptic(); ui.jiggle = true } },
                 onSwipeDown = {
                     if (!ui.jiggle) when (vm.prefs.swipeDown.value) {
                         SwipeDownAction.SEARCH -> ui.searchOpen = true
@@ -423,6 +430,7 @@ fun HomeItemView(
     }
     val mergeTarget = (ui.drag?.target as? DropTarget.Merge)?.targetId == item.id
     val jiggle = ui.jiggle
+    val showNames by vm.prefs.showNames.collectAsState()
     val seed = item.id.hashCode()
     val iconLeftPx = with(density) { ((m.cellW - m.icon) / 2).toPx() }
     val iconTopPx = with(density) { m.iconTop.toPx() }
@@ -462,7 +470,7 @@ fun HomeItemView(
                     icon = { IconImage(vm.repo.icons[item.key], m.icon) },
                     label = app?.label ?: "",
                     iconSize = m.icon,
-                    showLabel = showLabel,
+                    showLabel = showLabel && showNames,
                     labelStyle = m.labelStyle,
                     badge = vm.badgeFor(item.key),
                     showMinus = jiggle,
@@ -491,7 +499,7 @@ fun HomeItemView(
                     icon = { FolderTile(item, vm.repo.icons, m.icon, highlighted = mergeTarget) },
                     label = item.name,
                     iconSize = m.icon,
-                    showLabel = showLabel,
+                    showLabel = showLabel && showNames,
                     labelStyle = m.labelStyle,
                     badge = item.apps.sumOf { vm.badgeFor(it) },
                     showMinus = false,
@@ -587,7 +595,8 @@ private fun Dock(
 
 @Composable
 private fun PageIndicator(ui: UiState, m: Metrics, pager: PagerState, homePages: Int, dragging: Boolean, modifier: Modifier) {
-    val showDots = ui.jiggle || dragging || pager.isScrollInProgress
+    val showSearch by ui.vm.prefs.showSearch.collectAsState()
+    val showDots = ui.jiggle || dragging || pager.isScrollInProgress || !showSearch
     val p = palette()
     Box(modifier.fillMaxWidth().offset(y = m.pillY - 15.dp).height(30.dp), contentAlignment = Alignment.Center) {
         AnimatedVisibility(visible = showDots, enter = fadeIn(tween(150)), exit = fadeOut(tween(300))) {
@@ -628,12 +637,9 @@ private fun EditBar(ui: UiState, m: Metrics) {
             .padding(top = (m.topInset - 4.dp).coerceAtLeast(6.dp), start = 14.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Pill(onClick = { ui.widgetPicker = true }) {
-            Icon(Icons.Filled.Add, "Add widget", tint = Color.White, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        Pill(onClick = { ui.settingsOpen = true }) {
-            Icon(Icons.Filled.Settings, "Home settings", tint = Color.White, modifier = Modifier.size(18.dp))
+        // Add Widget, Customize, Edit Wallpaper, Edit Pages and Settings, like iOS's Edit menu.
+        Pill(onClick = { ui.editMenu = !ui.editMenu }) {
+            Icon(Icons.Filled.Add, "Edit menu", tint = Color.White, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.weight(1f))
         Pill(onClick = { ui.jiggle = false }) {

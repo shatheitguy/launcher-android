@@ -83,11 +83,24 @@ class NavGestureService : AccessibilityService() {
             .getOrDefault(false)
         if (ime == keyboardShown) return
         keyboardShown = ime
+        val d = resources.displayMetrics.density
+        val wm = getSystemService(WindowManager::class.java)
+        if (v is StripView) {
+            // Gestures: keep a thin edge strip under the keyboard's keys, so swiping up from the
+            // very bottom still goes Home while you type.
+            lp.height = ((if (ime) 14 else 34) * d).toInt()
+            v.keyboard = ime
+            runCatching { wm.updateViewLayout(v, lp) }
+            return
+        }
+        // Buttons: phones draw Android's bar under ours and the keyboard sits above both, so the
+        // bar stays. Tablets have no system bar, so the keyboard reaches the edge: step aside.
+        if ((v as? ButtonBarView)?.systemBarBelow == true) return
         v.visibility = if (ime) View.INVISIBLE else View.VISIBLE
         lp.flags = if (ime) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
-        if (stripIsBar) NavBar.heightDp = if (ime) 0 else (lp.height / resources.displayMetrics.density).toInt()
+        runCatching { wm.updateViewLayout(v, lp) }
+        NavBar.heightDp = if (ime) 0 else (lp.height / d).toInt()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -253,6 +266,9 @@ class NavGestureService : AccessibilityService() {
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d }
         var showHandle = false
             set(v) { if (field != v) { field = v; invalidate() } }
+        /** The keyboard is open: the strip is thin and the handle hidden (the keyboard has its own). */
+        var keyboard = false
+            set(v) { if (field != v) { field = v; invalidate() } }
 
         private var x0 = 0f
         private var y0 = 0f
@@ -264,18 +280,19 @@ class NavGestureService : AccessibilityService() {
             override fun run() {
                 if (!armed || fired) return
                 val now = SystemClock.uptimeMillis()
-                val window = trail.filter { now - it.first <= 180 }
+                // A pause of about a tenth of a second (a little wobble allowed) opens Recent apps.
+                val window = trail.filter { now - it.first <= 110 }
                 val spread = if (window.isEmpty()) 0f else window.maxOf { it.second } - window.minOf { it.second }
-                if (window.size >= 2 && now - window.first().first >= 140 && spread < 14 * d) {
+                if (window.size >= 2 && now - window.first().first >= 80 && spread < 16 * d) {
                     fired = true
                     performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT)
                     openSwitcher()
-                } else postDelayed(this, 40)
+                } else postDelayed(this, 20)
             }
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (!showHandle) return
+            if (!showHandle || keyboard) return
             val w = 134 * d
             val h = 5 * d
             val r = RectF((width - w) / 2, height - 9 * d - h, (width + w) / 2, height - 9 * d)
@@ -298,9 +315,9 @@ class NavGestureService : AccessibilityService() {
                     trail.addLast(now to e.rawY)
                     while (trail.size > 2 && now - trail.first().first > 400) trail.removeFirst()
                     val up = y0 - e.rawY
-                    if (!armed && up > 48 * d && up > abs(e.rawX - x0)) {
+                    if (!armed && up > 40 * d && up > abs(e.rawX - x0)) {
                         armed = true
-                        postDelayed(check, 40)
+                        postDelayed(check, 20)
                     }
                     // Picture the app while the finger is still moving, so lifting acts at once.
                     if (up > 16 * d || abs(e.rawX - x0) > 24 * d) startCapture()
@@ -333,7 +350,7 @@ class NavGestureService : AccessibilityService() {
         private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(50, 255, 255, 255) }
         private val back = Paint().apply { color = Color.argb(110, 0, 0, 0) }
         /** Android's own buttons are drawn underneath: cover them fully. */
-        private var systemBarBelow = false
+        var systemBarBelow = false
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()

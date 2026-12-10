@@ -96,6 +96,33 @@ class Prefs(context: Context) {
     val iconLook: StateFlow<String> = _iconLook
     fun setIconLook(v: String) { sp.edit().putString("icon_look", v).apply(); _iconLook.value = v }
 
+    private fun flag(key: String, def: Boolean) = MutableStateFlow(sp.getBoolean(key, def))
+    private fun put(key: String, v: Boolean, f: MutableStateFlow<Boolean>) { sp.edit().putBoolean(key, v).apply(); f.value = v }
+
+    /** App names under icons on the Home Screen (folders and the App Library always show them). */
+    private val _showNames = flag("show_names", true)
+    val showNames: StateFlow<Boolean> = _showNames
+    fun setShowNames(v: Boolean) = put("show_names", v, _showNames)
+
+    /** The Search button above the dock; off shows the page dots instead. */
+    private val _showSearch = flag("show_search", true)
+    val showSearch: StateFlow<Boolean> = _showSearch
+    fun setShowSearch(v: Boolean) = put("show_search", v, _showSearch)
+
+    /** Keeps the layout as it is: no edit mode, no dragging. */
+    private val _lockLayout = flag("lock_layout", false)
+    val lockLayout: StateFlow<Boolean> = _lockLayout
+    fun setLockLayout(v: Boolean) = put("lock_layout", v, _lockLayout)
+
+    /** Looks for a newer version on GitHub when Home starts (at most once a day). */
+    private val _autoUpdate = flag("auto_update", true)
+    val autoUpdate: StateFlow<Boolean> = _autoUpdate
+    fun setAutoUpdate(v: Boolean) = put("auto_update", v, _autoUpdate)
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(v) { sp.edit().putLong("last_update_check", v).apply() }
+
     private val _usage = MutableStateFlow(readUsage())
     val usage: StateFlow<Map<AppKey, UsageScore.Entry>> = _usage
 
