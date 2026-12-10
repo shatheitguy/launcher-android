@@ -1,5 +1,7 @@
 package com.shatheitguy.launcher.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -118,11 +120,25 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            if (ui.librarySearch) {
-                AlphabeticalList(vm, ui, host, m, query, hPad)
-            } else {
-                LibraryGrid(vm, ui, host, m, hPad)
+            Spacer(Modifier.height(8.dp))
+            // Folders scrolling up fade out before they reach the search field, as on iOS.
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = 18.dp.toPx()),
+                            size = androidx.compose.ui.geometry.Size(size.width, 18.dp.toPx()),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                if (ui.librarySearch) {
+                    AlphabeticalList(vm, ui, host, m, query, hPad)
+                } else {
+                    LibraryGrid(vm, ui, host, m, hPad)
+                }
             }
         }
     }
@@ -147,7 +163,9 @@ fun SearchField(
     Box(
         modifier
             .height(40.dp)
-            .glass(RoundedCornerShape(12.dp), p.glass, p.glassBorder)
+            // A darker frosted backing first, so busy wallpapers don't show through the text.
+            .background(Color.Black.copy(alpha = if (p.dark) 0.45f else 0.30f), RoundedCornerShape(12.dp))
+            .glass(RoundedCornerShape(12.dp), p.glass.copy(alpha = p.glass.alpha * 0.6f), p.glassBorder)
             .clickable(remember { MutableInteractionSource() }, null) { onActivate() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,

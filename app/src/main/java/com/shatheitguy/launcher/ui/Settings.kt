@@ -1,5 +1,9 @@
 package com.shatheitguy.launcher.ui
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -164,7 +169,7 @@ private fun MainPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: 
                 }
                 if (updates.hasUpdate) {
                     Divider(16.dp)
-                    SettingRow(Icons.Filled.Refresh, Color(0xFF8E8E93), "Software Update Available", badge = true) {
+                    SettingRow(Icons.Filled.Refresh, Color(0xFFAEAEB2), "Software Update Available", badge = true) {
                         ui.settingsPage = SettingsPage.UPDATE
                     }
                 }
@@ -211,11 +216,11 @@ private fun MainPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: 
         }
         item {
             Group {
-                SettingRow(Icons.Filled.Refresh, Color(0xFF8E8E93), "Software Update", if (updates.hasUpdate) "1 update" else null, badge = updates.hasUpdate) {
+                SettingRow(Icons.Filled.Refresh, Color(0xFFAEAEB2), "Software Update", if (updates.hasUpdate) "1 update" else null, badge = updates.hasUpdate) {
                     ui.settingsPage = SettingsPage.UPDATE
                 }
                 Divider()
-                SettingRow(Icons.Filled.Info, Color(0xFF8E8E93), "About", last = true) { ui.settingsPage = SettingsPage.ABOUT }
+                SettingRow(Icons.Filled.Info, Color(0xFFAEAEB2), "About", last = true) { ui.settingsPage = SettingsPage.ABOUT }
             }
         }
         item {
@@ -278,18 +283,10 @@ private fun HomeScreenPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
             }
         }
         item {
-            val clarity by vm.prefs.glassClarity.collectAsState()
-            val tint by vm.prefs.glassTint.collectAsState()
-            Group(header = "Glass", footer = "Changes the glass on the dock, folders, widgets and App Library. Clear lets more of your wallpaper through; Tinted darkens the glass.") {
+            val level by vm.prefs.glassLevel.collectAsState()
+            Group(header = "Glass", footer = "Clear is more transparent and Tinted increases opacity, adding contrast to the dock, folders, widgets and App Library.") {
                 GlassPreview()
-                Divider(16.dp)
-                SliderRow("Transparency", "Frosted", "Clear", clarity) { vm.prefs.setGlassClarity(it) }
-                Divider(16.dp)
-                SliderRow("Tint", "Clear", "Tinted", tint) { vm.prefs.setGlassTint(it) }
-                Divider(16.dp)
-                SettingRow(null, Color.Transparent, "Reset Glass", accent = true, chevron = false, last = true) {
-                    vm.prefs.setGlassClarity(0.5f); vm.prefs.setGlassTint(0f)
-                }
+                GlassSlider(level) { vm.prefs.setGlassLevel(it) }
             }
         }
         item {
@@ -479,7 +476,7 @@ private fun Group(header: String? = null, footer: String? = null, content: @Comp
     Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
         if (header != null) BasicText(header.uppercase(), style = text(13.sp, color = secondary()), modifier = Modifier.padding(start = 36.dp, bottom = 6.dp))
         Column(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
                 .background(if (p.dark) Color(0xFF1C1C1E) else Color.White),
             content = content,
         )
@@ -488,7 +485,7 @@ private fun Group(header: String? = null, footer: String? = null, content: @Comp
 }
 
 @Composable
-private fun Divider(inset: Dp = 60.dp) {
+private fun Divider(inset: Dp = 64.dp) {
     Box(Modifier.fillMaxWidth().padding(start = inset).height(0.5.dp).background(palette().separator))
 }
 
@@ -500,15 +497,20 @@ private fun SettingRow(
 ) {
     val p = palette()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(tint), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Color.White, modifier = Modifier.size(19.dp))
+            val tile = if (p.dark) Color(0xFF151517) else tint
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(tile)
+                    .then(if (p.dark) Modifier.background(Color.White.copy(alpha = 0.04f)) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = if (p.dark) tint else Color.White, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(16.dp))
         }
         BasicText(title, style = text(17.sp, color = if (accent) p.accent else p.menuText), modifier = Modifier.weight(1f))
         if (badge) {
@@ -529,7 +531,7 @@ private fun Chevron() = Icon(Icons.Filled.KeyboardArrowRight, null, tint = secon
 private fun CheckRow(title: String, selected: Boolean, last: Boolean = false, onClick: () -> Unit) {
     val p = palette()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(title, style = text(17.sp), modifier = Modifier.weight(1f))
@@ -542,7 +544,7 @@ private fun CheckRow(title: String, selected: Boolean, last: Boolean = false, on
 private fun Toggle(title: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
     val p = palette()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!checked) }.padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable { onChange(!checked) }.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(title, style = text(17.sp), modifier = Modifier.weight(1f))
@@ -550,8 +552,8 @@ private fun Toggle(title: String, checked: Boolean, last: Boolean = false, onCha
         val track by androidx.compose.animation.animateColorAsState(
             if (checked) Green else if (p.dark) Color(0xFF39393D) else Color(0xFFE9E9EA), tween(180), label = "track",
         )
-        Box(Modifier.size(width = 51.dp, height = 31.dp).clip(CircleShape).background(track).padding(2.dp)) {
-            Box(Modifier.offset(x = x).size(27.dp).clip(CircleShape).background(Color.White))
+        Box(Modifier.size(width = 62.dp, height = 28.dp).clip(CircleShape).background(track).padding(2.dp)) {
+            Box(Modifier.offset(x = x).size(width = 38.dp, height = 24.dp).clip(CircleShape).background(Color.White))
         }
     }
 }
@@ -592,33 +594,87 @@ private fun AppearanceChoice(label: String, id: String, selected: Boolean, modif
 private fun GlassPreview() {
     val p = palette()
     Box(
-        Modifier.fillMaxWidth().padding(14.dp).height(130.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().padding(14.dp).height(220.dp).clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF1E3C72), Color(0xFF8E5BFF), Color(0xFFFF6FA8), Color(0xFFFFB86B)))),
     ) {
-        Box(Modifier.align(Alignment.TopStart).padding(14.dp).size(64.dp).glass(RoundedCornerShape(16.dp), p.glass, p.glassBorder))
-        Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(width = 130.dp, height = 64.dp).glass(RoundedCornerShape(20.dp), p.glass, p.glassBorder))
-        Box(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth(0.85f).height(38.dp).glass(RoundedCornerShape(19.dp), p.glassStrong, p.glassBorder))
+        // Text behind the glass, so you can see how much shows through.
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+            BasicText("Your Home Screen", style = text(24.sp, FontWeight.Bold, Color.White))
+            BasicText("Glass on the dock, folders and widgets", style = text(15.sp, color = Color.White.copy(alpha = 0.85f)))
+            Spacer(Modifier.height(22.dp))
+        }
+        Box(Modifier.align(Alignment.TopStart).padding(16.dp).size(64.dp).glass(RoundedCornerShape(16.dp), p.glass, p.glassBorder))
+        Box(Modifier.align(Alignment.TopEnd).padding(16.dp).size(width = 140.dp, height = 64.dp).glass(RoundedCornerShape(20.dp), p.glass, p.glassBorder))
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp).fillMaxWidth(0.8f).height(42.dp)
+                .glass(CircleShape, p.glassStrong, p.glassBorder).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Search, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            BasicText("Search", style = text(16.sp, color = Color.White))
+        }
     }
 }
 
-/** An iOS-style slider: blue fill on a grey track, a white round knob, labels at either end. */
+/**
+ * iOS's Liquid Glass slider: a dark capsule with a clear-glass symbol at one end and a filled one
+ * at the other, a thin track with a few dots, and a white pill knob. Drag it or tap anywhere.
+ */
 @Composable
-private fun SliderRow(title: String, start: String, end: String, value: Float, onChange: (Float) -> Unit) {
+private fun GlassSlider(value: Float, onChange: (Float) -> Unit) {
     val p = palette()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        BasicText(title, style = text(17.sp))
-        androidx.compose.material3.Slider(
-            value = value, onValueChange = onChange,
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = Color.White, activeTrackColor = p.accent,
-                inactiveTrackColor = if (p.dark) Color(0xFF39393D) else Color(0xFFE3E3E8),
-                activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
-            ),
-        )
-        Row(Modifier.fillMaxWidth()) {
-            BasicText(start, style = text(13.sp, color = secondary()), modifier = Modifier.weight(1f))
-            BasicText(end, style = text(13.sp, color = secondary()))
+    val sym = if (p.dark) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.55f)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).clip(CircleShape)
+            .background(if (p.dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassSymbol(filled = false, color = sym)
+        Spacer(Modifier.width(12.dp))
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).height(30.dp)) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val mw = maxWidth
+            val knobW = 52.dp
+            val travel = with(density) { (mw - knobW).toPx() }
+            val knobWpx = with(density) { knobW.toPx() }
+            fun at(x: Float) = ((x - knobWpx / 2) / travel).coerceIn(0f, 1f)
+            Box(
+                Modifier.fillMaxSize()
+                    .pointerInput(travel) { detectTapGestures { onChange(at(it.x)) } }
+                    .pointerInput(travel) { detectHorizontalDragGestures { ch, _ -> ch.consume(); onChange(at(ch.position.x)) } },
+            ) {
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = knobW / 2).height(5.dp).clip(CircleShape)
+                        .background(if (p.dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)),
+                )
+                listOf(0.5f, 0.85f).forEach { t ->
+                    Box(
+                        Modifier.align(Alignment.CenterStart).offset(x = knobW / 2 + (mw - knobW) * t - 1.5.dp)
+                            .size(3.dp).clip(CircleShape).background(sym.copy(alpha = 0.4f)),
+                    )
+                }
+                Box(
+                    Modifier.align(Alignment.CenterStart).offset(x = (mw - knobW) * value)
+                        .size(knobW, 30.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(Color.White),
+                )
+            }
         }
+        Spacer(Modifier.width(12.dp))
+        GlassSymbol(filled = true, color = sym)
+    }
+}
+
+/** Two overlapping rounded squares: outlined for Clear, filled for Tinted. */
+@Composable
+private fun GlassSymbol(filled: Boolean, color: Color) {
+    Canvas(Modifier.size(width = 26.dp, height = 22.dp)) {
+        val r = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx())
+        val s = androidx.compose.ui.geometry.Size(size.width * 0.72f, size.height * 0.72f)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx())
+        drawRoundRect(color, Offset.Zero, s, r, style = stroke)
+        val o = Offset(size.width - s.width, size.height - s.height)
+        if (filled) drawRoundRect(color, o, s, r) else drawRoundRect(color, o, s, r, style = stroke)
     }
 }
 

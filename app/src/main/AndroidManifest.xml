@@ -43,7 +43,7 @@
             android:resumeWhilePausing="true"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:screenOrientation="unspecified"
+            android:screenOrientation="nosensor"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
             android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:theme="@style/Theme.Launcher">

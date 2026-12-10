@@ -238,7 +238,14 @@ object LayoutOps {
     /** Removes an item from the Home Screen; apps stay in the App Library. */
     fun removeItem(layout: HomeLayout, id: String, grid: GridSize, dockCapacity: Int): HomeLayout {
         val item = layout.find(id) ?: return layout
-        return normalize(detach(layout, item), grid, dockCapacity)
+        val detached = detach(layout, item)
+        // Removing the last thing on a page leaves the page in place (empty), like iOS; remove
+        // the page itself in Edit Pages.
+        val pages = detached.pages.mapIndexed { i, page ->
+            val had = layout.pages[i].any { it.id == item.id }
+            if (had && page.all { it is GapItem }) listOf(GapItem("page-" + newGap().gapId)) else page
+        }
+        return normalize(detached.copy(pages = pages), grid, dockCapacity)
     }
 
     /** Adds an app at the end of the first page from [fromPage] on that has a free cell. */

@@ -125,6 +125,10 @@ class Prefs(context: Context) {
     fun setGlassClarity(v: Float) { sp.edit().putFloat("glass_clarity", v).apply(); glassClarity.value = v }
     fun setGlassTint(v: Float) { sp.edit().putFloat("glass_tint", v).apply(); glassTint.value = v }
 
+    /** One slider, like iOS's Liquid Glass setting: 0 is Clear, 1 is Tinted. */
+    val glassLevel = MutableStateFlow(sp.getFloat("glass_level", 0.55f))
+    fun setGlassLevel(v: Float) { sp.edit().putFloat("glass_level", v).apply(); glassLevel.value = v }
+
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) { sp.edit().putLong("last_update_check", v).apply() }

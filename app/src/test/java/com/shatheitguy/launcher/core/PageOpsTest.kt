@@ -34,4 +34,11 @@ class PageOpsTest {
         val n = LayoutOps.normalize(l, GridSize(4, 6), 4)
         assertEquals(listOf<HomeItem>(AppItem("b")), n.pages[1])
     }
+
+    @Test fun removingLastWidgetKeepsPage() {
+        val l = HomeLayout(listOf(a, w))
+        val r = LayoutOps.removeItem(l, w[0].id, GridSize(4, 6), 4)
+        assertEquals(2, r.pages.size)
+        assertTrue(r.pages[1].all { it is GapItem && it.isPageMarker })
+    }
 }

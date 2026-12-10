@@ -92,8 +92,10 @@ class MainActivity : ComponentActivity(), LauncherHost {
             val systemDark = isSystemInDarkTheme()
             val iconLook by vm.prefs.iconLook.collectAsState()
             LaunchedEffect(iconLook, systemDark) { vm.repo.setIconsDark(iconsDarkFor(iconLook, systemDark)) }
-            val clarity by vm.prefs.glassClarity.collectAsState()
-            val tint by vm.prefs.glassTint.collectAsState()
+            val level by vm.prefs.glassLevel.collectAsState()
+            // Clear → Tinted: the glass gets less see-through, and past halfway, darker too.
+            val clarity = 0.95f + (0.15f - 0.95f) * level
+            val tint = ((level - 0.5f) * 1.2f).coerceAtLeast(0f)
             val base = if (systemDark) DarkPalette else LightPalette
             CompositionLocalProvider(LocalPalette provides base.withGlass(clarity, tint)) {
                 LauncherRoot(vm, ui, this)

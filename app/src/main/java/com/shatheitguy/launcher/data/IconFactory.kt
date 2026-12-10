@@ -194,11 +194,19 @@ class IconFactory(private val context: Context) {
             if (tintLogo) {
                 // How white the pixel is decides how much brand colour it takes; anti-aliased
                 // edges (part backing colour) blend toward the dark tile.
-                val lo = minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
-                val whiteness = ((lo - 120) / 120f).coerceIn(0f, 1f)
+                // White, grey or black parts of the logo all take the brand colour (iOS keeps
+                // e.g. noon's ring yellow and Facebook's "f" blue); coloured parts stay as they are.
+                val neutral = (1f - saturation(px[j]) / 0.25f).coerceIn(0f, 1f)
                 val fromBase = (1f - dist(px[j], base) / 160f).coerceIn(0f, 1f)
-                var c = blend(px[j], brand, whiteness)
+                var c = blend(px[j], brand, neutral)
                 c = blend(c, bg, fromBase)
+                px[j] = (c and 0x00FFFFFF) or (a shl 24)
+            } else if (saturation(px[j]) < 0.18f && luma(px[j]) < 150f && luma(base) > 200f) {
+                // A black or grey logo on what was a white tile would vanish on the dark one:
+                // flip it light, as iOS does.
+                val l = luma(px[j])
+                val v = (255 - l * 0.55f).toInt().coerceIn(0, 255)
+                val c = blend(Color.rgb(v, v, v), bg, (1f - dist(px[j], base) / 160f).coerceIn(0f, 0.9f))
                 px[j] = (c and 0x00FFFFFF) or (a shl 24)
             } else if (near) {
                 // Soften the seam between the logo and the new dark backing.
