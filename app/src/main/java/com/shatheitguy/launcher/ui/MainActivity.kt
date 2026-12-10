@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override fun onResume() {
         super.onResume()
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
+        ui.resumeCount++
         lifecycleScope.launch { vm.weather.refresh() }
         defaultHomeState = Actions.isDefaultHome(this)
         vm.repo.refreshDatedIcons()

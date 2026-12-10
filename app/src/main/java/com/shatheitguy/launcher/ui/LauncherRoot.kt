@@ -319,6 +319,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             FolderOverlay(vm, ui, host, m, jiggleTime)
             LibraryGroupOverlay(vm, ui, host, m)
             SearchOverlay(vm, ui, host, m)
+            SwitcherOverlay(vm, ui, host, m)
             ContextMenuOverlay(vm, ui, host, m)
             if (ui.widgetPicker) WidgetPicker(vm, ui, host, m)
             if (ui.settingsOpen) SettingsSheet(vm, ui, host, m)
@@ -377,6 +378,7 @@ private fun HomePage(
                         SwipeDownAction.NOTIFICATIONS -> host.expandNotifications()
                     }
                 },
+                onSwipeUp = { if (!ui.jiggle) ui.switcherOpen = true },
             )
     ) {
         for (p in packed.placed) {

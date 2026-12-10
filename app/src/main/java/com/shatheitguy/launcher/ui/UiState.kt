@@ -122,6 +122,9 @@ class UiState(private val vm: LauncherViewModel) {
     var libraryGroup by mutableStateOf<String?>(null)
     var librarySearch by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
+    var switcherOpen by mutableStateOf(false)
+    /** Bumped every time Home comes back to the front, so screens can re-check permissions. */
+    var resumeCount by mutableIntStateOf(0)
     var menu by mutableStateOf<MenuState?>(null)
     var alert by mutableStateOf<AlertState?>(null)
     var widgetPicker by mutableStateOf(false)
@@ -139,12 +142,12 @@ class UiState(private val vm: LauncherViewModel) {
     var itemPointer: Long = -1
 
     val anyOverlay: Boolean
-        get() = openFolderId != null || libraryGroup != null || searchOpen || menu != null ||
+        get() = openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null ||
             alert != null || widgetPicker || settingsOpen
 
     /** Wallpaper/home blur: on whenever something sits on top of the Home Screen. */
     val blurHome: Boolean by derivedStateOf {
-        openFolderId != null || libraryGroup != null || searchOpen || menu != null || widgetPicker || settingsOpen
+        openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen
     }
 
     fun requestPage(page: Int, animate: Boolean = true) {
@@ -181,6 +184,7 @@ class UiState(private val vm: LauncherViewModel) {
             openFolderId != null -> closeFolder()
             libraryGroup != null -> libraryGroup = null
             searchOpen -> searchOpen = false
+            switcherOpen -> switcherOpen = false
             librarySearch -> librarySearch = false
             jiggle -> jiggle = false
             else -> return false
@@ -193,7 +197,7 @@ class UiState(private val vm: LauncherViewModel) {
         val hadSomething = anyOverlay || jiggle || librarySearch || drag != null
         cancelDrag()
         alert = null; menu = null; settingsOpen = false; widgetPicker = false
-        renamingFolder = false; openFolderId = null; libraryGroup = null; searchOpen = false
+        renamingFolder = false; openFolderId = null; libraryGroup = null; searchOpen = false; switcherOpen = false
         librarySearch = false; jiggle = false
         if (alreadyOnHome && !hadSomething) requestPage(0)
         else if (!alreadyOnHome && currentPage != 0 && vm.layout?.let { currentPage >= it.pages.size } == true) {

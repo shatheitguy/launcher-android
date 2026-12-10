@@ -153,13 +153,14 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pre
 }
 
 /**
- * Taps, holds and downward swipes on empty Home Screen space. Ignores presses an icon is handling.
+ * Taps, holds and up/down swipes on empty Home Screen space. Ignores presses an icon is handling.
  */
 fun Modifier.homeBackground(
     ui: UiState,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onSwipeDown: () -> Unit,
+    onSwipeUp: () -> Unit = {},
 ): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -173,7 +174,12 @@ fun Modifier.homeBackground(
                 if (!c.pressed) { result = if (c.isConsumed) 2 else 1; break }
                 val d = c.position - down.position
                 if (d.getDistance() > slop) {
-                    result = if (!c.isConsumed && d.y > 0 && d.y > abs(d.x) * 1.4f) 3 else 2
+                    result = when {
+                        c.isConsumed -> 2
+                        d.y > 0 && d.y > abs(d.x) * 1.4f -> 3
+                        d.y < 0 && -d.y > abs(d.x) * 1.4f -> 4
+                        else -> 2
+                    }
                     break
                 }
             }
@@ -190,6 +196,15 @@ fun Modifier.homeBackground(
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!c.pressed || c.isConsumed || ui.drag != null) break
                     if (c.position.y - down.position.y > need) { onSwipeDown(); break }
+                }
+            }
+            4 -> {
+                val need = 48.dp.toPx()
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed || c.isConsumed || ui.drag != null) break
+                    if (down.position.y - c.position.y > need) { onSwipeUp(); break }
                 }
             }
         }
