@@ -79,8 +79,8 @@ private fun Sheet(m: Metrics, title: String, onDone: () -> Unit, content: @Compo
                 .padding(bottom = m.bottomInset),
         ) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                BasicText(title, style = TextStyle(color = p.menuText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.align(Alignment.Center))
-                BasicText("Done", style = TextStyle(color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.align(Alignment.CenterEnd).clickable { onDone() }.padding(4.dp))
+                BasicText(title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.align(Alignment.Center))
+                BasicText("Done", style = TextStyle(fontFamily = Inter, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.align(Alignment.CenterEnd).clickable { onDone() }.padding(4.dp))
             }
             content()
         }
@@ -124,13 +124,13 @@ fun WidgetPicker(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
         val list = entries
         if (list == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                BasicText("Loading…", style = TextStyle(color = p.menuSecondary, fontSize = 15.sp))
+                BasicText("Loading…", style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 15.sp))
             }
             return@Sheet
         }
         if (list.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                BasicText("No widgets installed", style = TextStyle(color = p.menuSecondary, fontSize = 15.sp))
+                BasicText("No widgets installed", style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 15.sp))
             }
             return@Sheet
         }
@@ -138,7 +138,7 @@ fun WidgetPicker(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
             item(key = "home-builtin") { BuiltinWidgetRow(vm, ui, host, p) }
             items(list, key = { it.first }) { (app, providers) ->
                 Column {
-                    BasicText(app, style = TextStyle(color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                    BasicText(app, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(providers, key = { it.info.provider.flattenToString() + it.info.profile.hashCode() }) { e ->
@@ -155,14 +155,14 @@ fun WidgetPicker(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                BasicText(e.label, style = TextStyle(color = p.menuText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                BasicText(e.label, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     WidgetSize.entries.forEach { size ->
                                         val selected = size == e.size
                                         BasicText(
                                             size.name.first().toString(),
-                                            style = TextStyle(color = if (selected) Color.White else p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                            style = TextStyle(fontFamily = Inter, color = if (selected) Color.White else p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                                             modifier = Modifier
                                                 .background(if (selected) p.accent else Color.Transparent, CircleShape)
                                                 .border(1.dp, p.accent, CircleShape)
@@ -186,7 +186,7 @@ private fun BuiltinWidgetRow(vm: LauncherViewModel, ui: UiState, host: LauncherH
     val weather by vm.weather.now.collectAsState()
     val allowed by vm.weather.allowed.collectAsState()
     Column {
-        BasicText("Home", style = TextStyle(color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
+        BasicText("Home", style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(com.shatheitguy.launcher.core.BuiltinWidget.entries.toList(), key = { it.name }) { kind ->
@@ -201,14 +201,14 @@ private fun BuiltinWidgetRow(vm: LauncherViewModel, ui: UiState, host: LauncherH
                         BuiltinWidgetView(kind, WidgetSize.SMALL, weather, allowed, Modifier.size(110.dp))
                     }
                     Spacer(Modifier.height(8.dp))
-                    BasicText(kind.title, style = TextStyle(color = p.menuText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
-                    BasicText(kind.blurb, style = TextStyle(color = p.menuSecondary, fontSize = 12.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    BasicText(kind.title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText(kind.blurb, style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 12.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(WidgetSize.SMALL, WidgetSize.MEDIUM).forEach { size ->
                             BasicText(
                                 size.name.first().toString(),
-                                style = TextStyle(color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                style = TextStyle(fontFamily = Inter, color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier
                                     .border(1.dp, p.accent, CircleShape)
                                     .clickable { ui.widgetPicker = false; ui.jiggle = false; host.addBuiltinWidget(kind, size) }
@@ -297,7 +297,7 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                                         .clickable { host.applyWallpaper(preset) }
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                BasicText(preset.name, style = TextStyle(color = p.menuSecondary, fontSize = 12.sp))
+                                BasicText(preset.name, style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 12.sp))
                             }
                         }
                     }
@@ -313,7 +313,7 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                 }
             }
             item {
-                BasicText("Home ${BuildConfig.VERSION_NAME}", style = TextStyle(color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                BasicText("Home ${BuildConfig.VERSION_NAME}", style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
             }
         }
     }
@@ -326,9 +326,9 @@ private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateCompat(): and
 private fun Group(title: String, footer: String? = null, content: @Composable () -> Unit) {
     val p = palette()
     Column {
-        BasicText(title.uppercase(), style = TextStyle(color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.padding(start = 14.dp, bottom = 6.dp))
+        BasicText(title.uppercase(), style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.padding(start = 14.dp, bottom = 6.dp))
         Column(Modifier.fillMaxWidth().background(if (p.dark) Color(0xFF2C2C2E) else Color.White, RoundedCornerShape(12.dp))) { content() }
-        if (footer != null) BasicText(footer, style = TextStyle(color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp))
+        if (footer != null) BasicText(footer, style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 12.sp), modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp))
     }
 }
 
@@ -346,10 +346,10 @@ private fun Row(title: String, value: String, accent: Boolean = false, destructi
     ) {
         BasicText(
             title,
-            style = TextStyle(color = if (destructive) p.destructive else if (accent && value.isEmpty()) p.accent else p.menuText, fontSize = 17.sp),
+            style = TextStyle(fontFamily = Inter, color = if (destructive) p.destructive else if (accent && value.isEmpty()) p.accent else p.menuText, fontSize = 17.sp),
             modifier = Modifier.weight(1f),
         )
-        if (value.isNotEmpty()) BasicText(value, style = TextStyle(color = if (accent) p.accent else p.menuSecondary, fontSize = 17.sp))
+        if (value.isNotEmpty()) BasicText(value, style = TextStyle(fontFamily = Inter, color = if (accent) p.accent else p.menuSecondary, fontSize = 17.sp))
     }
 }
 
@@ -360,7 +360,7 @@ private fun Choice(title: String, selected: Boolean, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(title, style = TextStyle(color = p.menuText, fontSize = 17.sp), modifier = Modifier.weight(1f))
-        if (selected) BasicText("✓", style = TextStyle(color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
+        BasicText(title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 17.sp), modifier = Modifier.weight(1f))
+        if (selected) BasicText("✓", style = TextStyle(fontFamily = Inter, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
     }
 }

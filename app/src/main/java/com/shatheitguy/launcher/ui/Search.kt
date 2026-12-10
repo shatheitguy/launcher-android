@@ -112,7 +112,7 @@ private fun SearchContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                 )
                 BasicText(
                     "Cancel",
-                    style = TextStyle(color = Color.White, fontSize = 17.sp),
+                    style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp),
                     modifier = Modifier.clickable { close() }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                 )
             }
@@ -157,8 +157,8 @@ private fun SearchContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                                         LibraryIcon(vm, ui, host, app.key, if (i == 0) 52.dp else 40.dp)
                                         Spacer(Modifier.width(14.dp))
                                         Column(Modifier.weight(1f).clickable { host.launch(app, null); close() }) {
-                                            BasicText(app.label, style = TextStyle(color = Color.White, fontSize = if (i == 0) 18.sp else 17.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (app.isWorkProfile) BasicText("Work", style = TextStyle(color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp))
+                                            BasicText(app.label, style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = if (i == 0) 18.sp else 17.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (app.isWorkProfile) BasicText("Work", style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp))
                                         }
                                     }
                                 }
@@ -196,6 +196,6 @@ private fun ActionRow(icon: ImageVector, text: String, onClick: () -> Unit) {
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(14.dp))
-        BasicText(text, style = TextStyle(color = Color.White, fontSize = 16.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(text, style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 16.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -32,6 +32,14 @@ data class WidgetItem(val widgetId: Int, val provider: String, val size: WidgetS
     override val rows: Int get() = size.rows
 }
 
+/**
+ * An empty cell you left on purpose, so icons stay where you put them (like iOS 18 and later)
+ * instead of always packing to the top. Invisible; never in the dock or a folder.
+ */
+data class GapItem(val gapId: String) : HomeItem {
+    override val id: String get() = "g:$gapId"
+}
+
 data class HomeLayout(
     val pages: List<List<HomeItem>> = listOf(emptyList()),
     val dock: List<HomeItem> = emptyList(),
@@ -47,7 +55,7 @@ data class HomeLayout(
             when (it) {
                 is AppItem -> add(it.key)
                 is FolderItem -> addAll(it.apps)
-                is WidgetItem -> Unit
+                is WidgetItem, is GapItem -> Unit
             }
         }
     }
@@ -65,6 +73,8 @@ sealed interface Location {
     data class Page(val page: Int, val index: Int) : Location
     data class Dock(val index: Int) : Location
     data class Folder(val folderId: String, val index: Int) : Location
+    /** A particular cell on a page: what you get when you drop an icon on the grid. */
+    data class Cell(val page: Int, val col: Int, val row: Int) : Location
 }
 
 /** The grid an app page is laid out on. */

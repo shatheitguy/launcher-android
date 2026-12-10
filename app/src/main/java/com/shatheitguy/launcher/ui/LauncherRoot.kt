@@ -6,6 +6,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -308,6 +317,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             AlertOverlay(vm, ui, host, m)
 
             DragGhost(vm, ui, m)
+            LandingGhost(vm, ui)
         }
     }
 }
@@ -388,7 +398,15 @@ fun HomeItemView(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val coords = rememberCoords()
-    val hidden = ui.drag?.item?.id == item.id
+    val landing = ui.landing
+    val landingHere = landing != null && !landing.merge && landing.item.id == item.id
+    val hidden = ui.drag?.item?.id == item.id || landingHere
+    if (landingHere) LaunchedEffect(landing) {
+        // Wait for the item to be laid out in its new spot, then tell the flying copy where to go.
+        withFrameNanos { }
+        withFrameNanos { }
+        landing!!.target = coords.value?.boundsInRootSafe()
+    }
     val mergeTarget = (ui.drag?.target as? DropTarget.Merge)?.targetId == item.id
     val jiggle = ui.jiggle
     val seed = item.id.hashCode()
@@ -401,6 +419,7 @@ fun HomeItemView(
     val onPress: (Boolean) -> Unit = { pressed = it && !jiggle }
 
     when (item) {
+        is com.shatheitguy.launcher.core.GapItem -> Unit
         is AppItem -> {
             val app = vm.appsByKey[item.key]
             Box(
@@ -580,7 +599,7 @@ private fun PageIndicator(ui: UiState, m: Metrics, pager: PagerState, homePages:
             ) {
                 Icon(Icons.Filled.Search, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(5.dp))
-                BasicText("Search", style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+                BasicText("Search", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
             }
         }
     }
@@ -604,7 +623,7 @@ private fun EditBar(ui: UiState, m: Metrics) {
         }
         Spacer(Modifier.weight(1f))
         Pill(onClick = { ui.jiggle = false }) {
-            BasicText("Done", style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+            BasicText("Done", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -636,12 +655,12 @@ private fun DefaultHomeBanner(host: LauncherHost, m: Metrics, visible: Boolean) 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                    BasicText("Make Home your home app", style = TextStyle(color = p.menuText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
-                    BasicText("So the Home button brings you here.", style = TextStyle(color = p.menuSecondary, fontSize = 13.sp))
+                    BasicText("Make Home your home app", style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText("So the Home button brings you here.", style = TextStyle(fontFamily = Inter, color = p.menuSecondary, fontSize = 13.sp))
                 }
                 BasicText(
                     "Choose…",
-                    style = TextStyle(color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    style = TextStyle(fontFamily = Inter, color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.clickable { host.requestDefaultHome() }.padding(10.dp),
                 )
                 Icon(
@@ -654,7 +673,24 @@ private fun DefaultHomeBanner(host: LauncherHost, m: Metrics, visible: Boolean) 
 }
 
 // ---------------------------------------------------------------------------------------------
-// The item under your finger while dragging
+// The item under your finger while dragging, and its flight into place when you let go
+
+@Composable
+private fun GhostContent(vm: LauncherViewModel, item: HomeItem, w: Dp, bitmap: ImageBitmap?) {
+    when (item) {
+        is AppItem -> IconImage(vm.repo.icons[item.key], w)
+        is FolderItem -> FolderTile(item, vm.repo.icons, w)
+        is WidgetItem -> if (item.builtin != null) {
+            BuiltinWidgetView(item.builtin!!, item.size, vm.weather.now.value, vm.weather.allowed.value, Modifier.fillMaxSize())
+        } else bitmap?.let {
+            Image(it, null, Modifier.fillMaxSize())
+        } ?: Box(Modifier.fillMaxSize().glass(smoothRect(22.dp), palette().glassStrong, palette().glassBorder))
+        is com.shatheitguy.launcher.core.GapItem -> Unit
+    }
+}
+
+private fun ghostShape(item: HomeItem): androidx.compose.ui.graphics.Shape =
+    if (item is WidgetItem) smoothRect(24.dp) else SquircleShape
 
 @Composable
 private fun DragGhost(vm: LauncherViewModel, ui: UiState, m: Metrics) {
@@ -662,20 +698,61 @@ private fun DragGhost(vm: LauncherViewModel, ui: UiState, m: Metrics) {
     val density = LocalDensity.current
     val w = with(density) { s.ghostSize.width.toDp() }
     val h = with(density) { s.ghostSize.height.toDp() }
+    // Picked up: the icon lifts under your finger with a little spring and a soft shadow.
+    val lift = remember(s) { Animatable(1f) }
+    LaunchedEffect(s) { lift.animateTo(1.14f, spring(dampingRatio = 0.55f, stiffness = 650f)) }
     Box(
         Modifier
             .offset { IntOffset(s.ghostTopLeft.x.roundToInt(), s.ghostTopLeft.y.roundToInt()) }
             .size(w, h)
-            .graphicsLayer { scaleX = 1.1f; scaleY = 1.1f; alpha = 0.95f }
-    ) {
-        when (val item = s.item) {
-            is AppItem -> IconImage(vm.repo.icons[item.key], w)
-            is FolderItem -> FolderTile(item, vm.repo.icons, w)
-            is WidgetItem -> if (item.builtin != null) {
-                BuiltinWidgetView(item.builtin!!, item.size, vm.weather.now.value, vm.weather.allowed.value, Modifier.fillMaxSize())
-            } else s.ghostBitmap?.let {
-                Image(it, null, Modifier.fillMaxSize())
-            } ?: Box(Modifier.fillMaxSize().glass(smoothRect(22.dp), palette().glassStrong, palette().glassBorder))
+            .graphicsLayer {
+                scaleX = lift.value; scaleY = lift.value
+                shadowElevation = 18.dp.toPx() * (lift.value - 1f) / 0.14f
+                shape = ghostShape(s.item)
+                clip = false
+            }
+    ) { GhostContent(vm, s.item, w, s.ghostBitmap) }
+}
+
+@Composable
+private fun LandingGhost(vm: LauncherViewModel, ui: UiState) {
+    val l = ui.landing ?: return
+    val density = LocalDensity.current
+    val w = with(density) { l.size.width.toDp() }
+    val h = with(density) { l.size.height.toDp() }
+    val pos = remember(l) { Animatable(l.from, Offset.VectorConverter) }
+    val scale = remember(l) { Animatable(1.14f) }
+    val alpha = remember(l) { Animatable(1f) }
+    LaunchedEffect(l) {
+        coroutineScope {
+            if (l.merge) {
+                // Dropped into a folder: it shrinks away into it.
+                launch { scale.animateTo(0.35f, spring(dampingRatio = 1f, stiffness = 600f)) }
+                launch { alpha.animateTo(0f, tween(220)) }
+            } else {
+                val t = withTimeoutOrNull(350) { snapshotFlow { l.target }.filterNotNull().first() }
+                if (t == null) {
+                    alpha.animateTo(0f, tween(150))
+                } else {
+                    // Spring into the slot, centre to centre, settling at the slot's size.
+                    val dest = t.center - Offset(l.size.width / 2f, l.size.height / 2f)
+                    val k = if (l.size.width > 0f) t.width / l.size.width else 1f
+                    launch { pos.animateTo(dest, spring(dampingRatio = 0.78f, stiffness = 480f)) }
+                    launch { scale.animateTo(k, spring(dampingRatio = 0.7f, stiffness = 480f)) }
+                }
+            }
         }
+        if (ui.landing === l) ui.landing = null
     }
+    Box(
+        Modifier
+            .offset { IntOffset(pos.value.x.roundToInt(), pos.value.y.roundToInt()) }
+            .size(w, h)
+            .graphicsLayer {
+                scaleX = scale.value; scaleY = scale.value
+                this.alpha = alpha.value
+                shadowElevation = (18.dp.toPx() * ((scale.value - 1f) / 0.14f)).coerceAtLeast(0f)
+                shape = ghostShape(l.item)
+            }
+    ) { GhostContent(vm, l.item, w, l.bitmap) }
 }

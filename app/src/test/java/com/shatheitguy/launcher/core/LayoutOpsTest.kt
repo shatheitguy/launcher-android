@@ -13,20 +13,43 @@ class LayoutOpsTest {
     private val dockCap = 4
     private fun k(n: String) = "pkg.$n/Main#0"
     private fun app(n: String) = AppItem(k(n))
-    private fun keysOf(page: List<HomeItem>) = page.map { (it as AppItem).key }
+    /** App keys in order, with "_" for an empty cell left on purpose. */
+    private fun keysOf(page: List<HomeItem>) = page.map { if (it is GapItem) "_" else (it as AppItem).key }
 
-    @Test fun moveWithinPage() {
+    @Test fun movingLeavesAHoleAndLandsInTheExactCell() {
         val l = HomeLayout(pages = listOf(listOf(app("a"), app("b"), app("c"))))
-        val out = LayoutOps.move(l, app("a"), Location.Page(0, 2), grid, dockCap)
-        assertEquals(listOf(k("b"), k("c"), k("a")), keysOf(out.pages[0]))
+        // Drop "a" on the empty cell at column 2 of row 1: b and c stay put.
+        val out = LayoutOps.move(l, app("a"), Location.Cell(0, 2, 1), grid, dockCap)
+        assertEquals(listOf("_", k("b"), k("c"), "_", "_", "_", k("a")), keysOf(out.pages[0]))
+        val placed = GridPacker.pack(out.pages[0], grid).placed.first { it.item == app("a") }
+        assertEquals(2 to 1, placed.col to placed.row)
+    }
+
+    @Test fun droppingOnAnIconPushesOnlyUpToTheNextHole() {
+        val l = HomeLayout(pages = listOf(listOf(app("a"), app("b"), GapItem("g"), app("c"), app("x"))))
+        val out = LayoutOps.move(l, app("x"), Location.Cell(0, 0, 0), grid, dockCap)
+        // x takes a's cell; a and b shift into the hole; c doesn't move.
+        assertEquals(listOf(k("x"), k("a"), k("b"), k("c")), keysOf(out.pages[0]))
+    }
+
+    @Test fun droppingOnAHoleFillsIt() {
+        val l = HomeLayout(pages = listOf(listOf(app("a"), GapItem("g"), app("b"), app("c"))))
+        val out = LayoutOps.move(l, app("c"), Location.Cell(0, 1, 0), grid, dockCap)
+        assertEquals(listOf(k("a"), k("c"), k("b")), keysOf(out.pages[0]))
+    }
+
+    @Test fun trailingHolesAndHoleOnlyPagesGo() {
+        val l = HomeLayout(pages = listOf(listOf(app("a"), GapItem("1"), GapItem("2")), listOf(GapItem("3"))))
+        val out = LayoutOps.normalize(l, grid, dockCap)
+        assertEquals(listOf(listOf(k("a"))), out.pages.map(::keysOf))
     }
 
     @Test fun moveToDockAndBack() {
         val l = HomeLayout(pages = listOf(listOf(app("a"), app("b"))))
         val docked = LayoutOps.move(l, app("a"), Location.Dock(0), grid, dockCap)
         assertEquals(listOf(app("a")), docked.dock)
-        assertEquals(listOf(k("b")), keysOf(docked.pages[0]))
-        val back = LayoutOps.move(docked, app("a"), Location.Page(0, 0), grid, dockCap)
+        assertEquals(listOf("_", k("b")), keysOf(docked.pages[0]))
+        val back = LayoutOps.move(docked, app("a"), Location.Cell(0, 0, 0), grid, dockCap)
         assertTrue(back.dock.isEmpty())
         assertEquals(listOf(k("a"), k("b")), keysOf(back.pages[0]))
     }

@@ -18,6 +18,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import com.shatheitguy.launcher.R
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -90,16 +95,27 @@ val DarkPalette = Palette(
 
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
+/**
+ * Inter (SIL Open Font License, see assets/licenses/Inter-OFL.txt): a free typeface close to the
+ * system font iOS uses. It's a variable font, so each weight is the same file at a different setting.
+ */
+@OptIn(ExperimentalTextApi::class)
+val Inter: FontFamily = FontFamily(
+    listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
+        Font(R.font.inter, weight = w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))
+    }
+)
+
 object LauncherText {
     private val shadow = Shadow(color = Color.Black.copy(alpha = 0.32f), offset = Offset(0f, 1f), blurRadius = 4f)
 
-    val iconLabel = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp, shadow = shadow)
+    val iconLabel = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp, shadow = shadow)
     val tabletIconLabel = iconLabel.copy(fontSize = 13.sp)
-    val folderTitle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, shadow = shadow)
-    val groupLabel = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = shadow)
-    val sectionHeader = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
-    val body = TextStyle(fontSize = 17.sp, letterSpacing = (-0.2).sp)
-    val small = TextStyle(fontSize = 13.sp)
+    val folderTitle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, shadow = shadow)
+    val groupLabel = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = shadow)
+    val sectionHeader = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+    val body = TextStyle(fontFamily = Inter, fontSize = 17.sp, letterSpacing = (-0.2).sp)
+    val small = TextStyle(fontFamily = Inter, fontSize = 13.sp)
 }
 
 @Composable

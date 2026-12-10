@@ -114,7 +114,7 @@ private fun WeatherWidget(size: WidgetSize, w: WeatherNow?, allowed: Boolean, un
     val day = w?.isDay ?: true
     val bg = if (day) Brush.verticalGradient(listOf(Color(0xFF2E7BE6), Color(0xFF63A9F2)))
     else Brush.verticalGradient(listOf(Color(0xFF0B1630), Color(0xFF2A3B63)))
-    val white = TextStyle(color = Color.White)
+    val white = TextStyle(fontFamily = Inter, color = Color.White)
     Box(Modifier.fillMaxSize().background(bg).padding(d(15f, unit))) {
         if (w == null) {
             Column {
@@ -235,10 +235,10 @@ private fun CalendarWidget(size: WidgetSize, unit: Float) {
     val red = Color(0xFFFF3B30)
     Row(Modifier.fillMaxSize().background(Color.White).padding(d(15f, unit))) {
         Column(Modifier.then(if (size == WidgetSize.SMALL) Modifier.fillMaxWidth() else Modifier.weight(0.42f)).fillMaxHeight()) {
-            BasicText(weekday, style = TextStyle(color = red, fontSize = u(12.5f, unit), fontWeight = FontWeight.SemiBold), maxLines = 1)
-            BasicText(dayNum, style = TextStyle(color = Color(0xFF111114), fontSize = u(52f, unit), fontWeight = FontWeight.Light, letterSpacing = (-1.5f * unit).sp))
+            BasicText(weekday, style = TextStyle(fontFamily = Inter, color = red, fontSize = u(12.5f, unit), fontWeight = FontWeight.SemiBold), maxLines = 1)
+            BasicText(dayNum, style = TextStyle(fontFamily = Inter, color = Color(0xFF111114), fontSize = u(52f, unit), fontWeight = FontWeight.Light, letterSpacing = (-1.5f * unit).sp))
             Spacer(Modifier.weight(1f))
-            BasicText(month, style = TextStyle(color = Color(0xFF8E8E93), fontSize = u(13f, unit), fontWeight = FontWeight.Medium), maxLines = 1)
+            BasicText(month, style = TextStyle(fontFamily = Inter, color = Color(0xFF8E8E93), fontSize = u(13f, unit), fontWeight = FontWeight.Medium), maxLines = 1)
         }
         if (size != WidgetSize.SMALL) {
             Spacer(Modifier.width(d(10f, unit)))
@@ -261,7 +261,7 @@ private fun MonthGrid(now: Long, unit: Float, modifier: Modifier) {
     val cells = List(lead) { 0 } + (1..days)
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth()) {
-            letters.forEach { BasicText(it, style = TextStyle(color = Color(0xFF8E8E93), fontSize = u(9.5f, unit), fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center), modifier = Modifier.weight(1f)) }
+            letters.forEach { BasicText(it, style = TextStyle(fontFamily = Inter, color = Color(0xFF8E8E93), fontSize = u(9.5f, unit), fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center), modifier = Modifier.weight(1f)) }
         }
         cells.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth()) {
@@ -271,7 +271,7 @@ private fun MonthGrid(now: Long, unit: Float, modifier: Modifier) {
                         if (n == today) Box(Modifier.size(d(15f, unit)).background(Color(0xFFFF3B30), androidx.compose.foundation.shape.CircleShape))
                         if (n > 0) BasicText(
                             "$n",
-                            style = TextStyle(
+                            style = TextStyle(fontFamily = Inter, 
                                 color = if (n == today) Color.White else Color(0xFF111114),
                                 fontSize = u(9.5f, unit), fontWeight = if (n == today) FontWeight.Bold else FontWeight.Medium,
                             ),
@@ -296,10 +296,10 @@ private fun ClockWidget(size: WidgetSize, unit: Float) {
             ClockFace(now, Modifier.fillMaxHeight().width(d(120f, unit)))
             Spacer(Modifier.width(d(14f, unit)))
             Column {
-                BasicText(time, style = TextStyle(color = Color.White, fontSize = u(34f, unit), fontWeight = FontWeight.Light))
+                BasicText(time, style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = u(34f, unit), fontWeight = FontWeight.Light))
                 BasicText(
                     SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(date),
-                    style = TextStyle(color = Color(0xFFFF9F0A), fontSize = u(13f, unit), fontWeight = FontWeight.SemiBold),
+                    style = TextStyle(fontFamily = Inter, color = Color(0xFFFF9F0A), fontSize = u(13f, unit), fontWeight = FontWeight.SemiBold),
                 )
             }
         }
@@ -384,7 +384,7 @@ private fun BatteryWidget(size: WidgetSize, unit: Float) {
             Spacer(Modifier.height(d(8f, unit)))
             BasicText(
                 if (level < 0) "—" else "$level%",
-                style = TextStyle(color = Color.White, fontSize = u(24f, unit), fontWeight = FontWeight.SemiBold),
+                style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = u(24f, unit), fontWeight = FontWeight.SemiBold),
             )
         }
     }

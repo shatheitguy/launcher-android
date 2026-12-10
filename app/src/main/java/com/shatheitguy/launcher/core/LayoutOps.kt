@@ -33,12 +33,23 @@ object LayoutOps {
         return null
     }
 
-    /** Takes [item] out of wherever it is: a page, the dock, or a folder (for apps). Pages stay. */
+    private var gapCounter = 0L
+
+    /** A fresh gap; ids only need to be unique within a layout. */
+    fun newGap(): GapItem = GapItem(java.lang.Long.toString(System.nanoTime() xor (++gapCounter shl 40), 36))
+
+    /**
+     * Takes [item] out of wherever it is: a page, the dock, or a folder (for apps). Pages stay.
+     * On a page it leaves an empty cell behind, so nothing else moves.
+     */
     fun detach(layout: HomeLayout, item: HomeItem): HomeLayout {
-        val pages = layout.pages.map { page -> page.filterNot { it.id == item.id } }
+        val pages = layout.pages.map { page ->
+            if (page.none { it.id == item.id }) page
+            else page.map { if (it.id == item.id) newGap() else it }
+        }
+        val onPage = layout.pages.any { page -> page.any { it.id == item.id } }
         val dock = layout.dock.filterNot { it.id == item.id }
-        val removedTopLevel = pages.sumOf { it.size } + dock.size <
-            layout.pages.sumOf { it.size } + layout.dock.size
+        val removedTopLevel = onPage || dock.size < layout.dock.size
         if (removedTopLevel || item !is AppItem) return layout.copy(pages = pages, dock = dock)
         return removeKeyFromFolders(layout.copy(pages = pages, dock = dock), item.key)
     }
@@ -57,7 +68,8 @@ object LayoutOps {
      * Puts [item] at [at]. Returns null when the spot cannot take it: a full dock, a widget
      * dropped on the dock, or anything but an app dropped into a folder.
      */
-    fun insert(layout: HomeLayout, item: HomeItem, at: Location, dockCapacity: Int): HomeLayout? = when (at) {
+    fun insert(layout: HomeLayout, item: HomeItem, at: Location, dockCapacity: Int, grid: GridSize? = null): HomeLayout? = when (at) {
+        is Location.Cell -> grid?.let { placeAtCell(layout, item, at, it) }
         is Location.Page -> {
             val pages = layout.pages.toMutableList()
             while (pages.size <= at.page) pages += emptyList<HomeItem>()
@@ -88,10 +100,46 @@ object LayoutOps {
         }
     }
 
+    /**
+     * Puts [item] in a particular cell, the way iOS does: into an empty cell as it is (filling
+     * the cells before it with gaps when it's past the last icon); onto an icon by pushing that
+     * icon and the ones after it along only as far as the next empty cell.
+     */
+    private fun placeAtCell(layout: HomeLayout, item: HomeItem, at: Location.Cell, grid: GridSize): HomeLayout {
+        val pages = layout.pages.toMutableList()
+        while (pages.size <= at.page) pages += emptyList<HomeItem>()
+        val page = pages[at.page].toMutableList()
+        val target = at.row * grid.cols + at.col
+        val hit = GridPacker.pack(page, grid).placed.firstOrNull {
+            at.col in it.col until it.col + it.cols && at.row in it.row until it.row + it.rows
+        }
+        when {
+            hit != null && hit.item is GapItem -> page[page.indexOf(hit.item)] = item
+            hit != null -> {
+                val i = page.indexOf(hit.item)
+                page.add(i, item)
+                // Only the icons up to the next empty cell move along.
+                val gap = (i + 1 until page.size).firstOrNull { page[it] is GapItem }
+                if (gap != null) page.removeAt(gap)
+            }
+            else -> {
+                var guard = grid.capacity
+                while (guard-- > 0) {
+                    val spot = GridPacker.pack(page + item, grid).placed.lastOrNull { it.item === item } ?: break
+                    if (spot.row * grid.cols + spot.col >= target) break
+                    page += newGap()
+                }
+                page += item
+            }
+        }
+        pages[at.page] = page
+        return layout.copy(pages = pages)
+    }
+
     /** Moves [item] to [to] and tidies up. Leaves the layout as it was if the move isn't allowed. */
     fun move(layout: HomeLayout, item: HomeItem, to: Location, grid: GridSize, dockCapacity: Int): HomeLayout {
         val detached = detach(layout, item)
-        val inserted = insert(detached, item, to, dockCapacity) ?: return layout
+        val inserted = insert(detached, item, to, dockCapacity, grid) ?: return layout
         return normalize(inserted, grid, dockCapacity)
     }
 
@@ -128,12 +176,14 @@ object LayoutOps {
     ): HomeLayout {
         val seen = HashSet<AppKey>()
         val seenWidgets = HashSet<Int>()
+        val seenGaps = HashSet<String>()
         fun clean(item: HomeItem): HomeItem? = when (item) {
             is AppItem -> if (seen.add(item.key)) item else null
             is FolderItem -> {
                 val apps = item.apps.filter { seen.add(it) }
                 if (apps.isEmpty()) null else item.copy(apps = apps)
             }
+            is GapItem -> if (seenGaps.add(item.gapId)) item else null
             is WidgetItem -> when {
                 !seenWidgets.add(item.widgetId) -> null
                 item.size.cols > grid.cols || item.size.rows > grid.rows ->
@@ -144,7 +194,7 @@ object LayoutOps {
         }
 
         // The dock is cleaned first so its apps win over duplicates on pages.
-        val dockItems = layout.dock.mapNotNull(::clean)
+        val dockItems = layout.dock.filterNot { it is GapItem }.mapNotNull(::clean)
         val dock = dockItems.filter { it !is WidgetItem }.take(dockCapacity)
         val spill = dockItems.filter { it !in dock }
 
@@ -161,8 +211,8 @@ object LayoutOps {
             val items = carry + (queue.getOrNull(i) ?: emptyList())
             val result = GridPacker.pack(items, grid)
             val placedIds = result.placed.mapTo(HashSet()) { it.item.id }
-            pages += items.filter { it.id in placedIds }
-            carry = result.overflow
+            pages += items.filter { it.id in placedIds }.dropLastWhile { it is GapItem }
+            carry = result.overflow.filterNot { it is GapItem }
             i++
         }
 
@@ -254,7 +304,7 @@ object LayoutOps {
                     val apps = item.apps.mapNotNull { k -> if (k in installedSet) k else renames[k] }
                     if (apps.isEmpty()) null else item.copy(apps = apps)
                 }
-                is WidgetItem -> item
+                is WidgetItem, is GapItem -> item
             }
         }
 

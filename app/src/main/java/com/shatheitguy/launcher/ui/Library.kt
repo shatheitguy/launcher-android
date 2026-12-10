@@ -111,7 +111,7 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
                 if (ui.librarySearch) {
                     BasicText(
                         "Cancel",
-                        style = TextStyle(color = Color.White, fontSize = 17.sp),
+                        style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp),
                         modifier = Modifier.clickable { ui.librarySearch = false }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                     )
                 }
@@ -159,12 +159,12 @@ fun SearchField(
             Spacer(Modifier.width(6.dp))
             if (active) {
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) BasicText(placeholder, style = TextStyle(color = Color.White.copy(alpha = 0.6f), fontSize = 17.sp))
+                    if (value.isEmpty()) BasicText(placeholder, style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.6f), fontSize = 17.sp))
                     BasicTextField(
                         value = value,
                         onValueChange = onValueChange,
                         singleLine = true,
-                        textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
+                        textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp),
                         cursorBrush = SolidColor(Color.White),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { onSubmit() }),
@@ -172,7 +172,7 @@ fun SearchField(
                     )
                 }
             } else {
-                BasicText(placeholder, style = TextStyle(color = Color.White.copy(alpha = 0.75f), fontSize = 17.sp))
+                BasicText(placeholder, style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.75f), fontSize = 17.sp))
             }
         }
     }
@@ -298,7 +298,7 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
                 item(key = "h$letter") {
                     if (letter != ' ') BasicText(
                         letter.toString(),
-                        style = TextStyle(color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                        style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                         modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                     )
                 }
@@ -310,8 +310,8 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
                         LibraryIcon(vm, ui, host, app.key, 40.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            BasicText(app.label, style = TextStyle(color = Color.White, fontSize = 17.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (app.isWorkProfile) BasicText("Work", style = TextStyle(color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp))
+                            BasicText(app.label, style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (app.isWorkProfile) BasicText("Work", style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp))
                         }
                     }
                     Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(0.5.dp).background(Color.White.copy(alpha = 0.15f)))
@@ -340,7 +340,7 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 letters.forEach {
-                    BasicText(it.toString(), style = TextStyle(color = p.accent.copy(alpha = 0.95f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                    BasicText(it.toString(), style = TextStyle(fontFamily = Inter, color = p.accent.copy(alpha = 0.95f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                 }
             }
         }

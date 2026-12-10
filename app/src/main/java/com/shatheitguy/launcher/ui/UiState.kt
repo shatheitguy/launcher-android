@@ -20,6 +20,7 @@ import com.shatheitguy.launcher.core.HomeLayout
 import com.shatheitguy.launcher.core.LayoutOps
 import com.shatheitguy.launcher.core.Location
 import com.shatheitguy.launcher.core.WidgetItem
+import com.shatheitguy.launcher.core.GapItem
 import kotlin.math.floor
 
 /** Where things are on screen, in root pixels, so a drag can be hit-tested without asking the views. */
@@ -87,11 +88,28 @@ class DragSession(
     val ghostTopLeft: Offset get() = pointer - touchOffset
 }
 
+/**
+ * The item you just let go of, flying from under your finger into its new spot. The spot reports
+ * where it is ([target]); until then, and while it flies, the real item stays hidden.
+ */
+class Landing(
+    val item: HomeItem,
+    val from: Offset,
+    val size: Size,
+    val bitmap: ImageBitmap?,
+    val merge: Boolean,
+) {
+    var target by mutableStateOf<Rect?>(null)
+}
+
 data class PageRequest(val page: Int, val nonce: Int, val animate: Boolean = true)
 
 /** Everything on screen that isn't the saved layout: overlays, edit mode, the drag in progress. */
 @Stable
 class UiState(private val vm: LauncherViewModel) {
+    /** The item settling into place after a drop, if any. */
+    var landing by mutableStateOf<Landing?>(null)
+
     /** Bumped each time you come back to Home from an app, to play the zoom-in. */
     var returnCount by mutableStateOf(0)
     /** True for a moment while an app is opening, to push the Home Screen back. */
@@ -144,7 +162,7 @@ class UiState(private val vm: LauncherViewModel) {
             null -> null
         } ?: return@derivedStateOf if (s.fromLibrary) l else LayoutOps.normalize(LayoutOps.detach(l, s.item), spec.grid, spec.dockCapacity, dropEmptyPages = false)
         val base = LayoutOps.detach(l, s.item)
-        LayoutOps.insert(base, s.item, shown.at, spec.dockCapacity)
+        LayoutOps.insert(base, s.item, shown.at, spec.dockCapacity, spec.grid)
             ?.let { LayoutOps.normalize(it, spec.grid, spec.dockCapacity, dropEmptyPages = false) }
             ?: l
     }
@@ -201,7 +219,13 @@ class UiState(private val vm: LauncherViewModel) {
         val l = vm.layout ?: return
         menu = null
         jiggle = true
-        val origin = if (fromLibrary) null else LayoutOps.locate(l, item.id)
+        val located = if (fromLibrary) null else LayoutOps.locate(l, item.id)
+        // On a page, the starting spot is the item's own cell, so letting go without moving puts it back.
+        val origin = (located as? Location.Page)?.let { at ->
+            val grid = vm.spec?.grid ?: return@let null
+            GridPacker.pack(l.pages[at.page], grid).placed.firstOrNull { it.item.id == item.id }
+                ?.let { Location.Cell(at.page, it.col, it.row) }
+        } ?: located
         drag = DragSession(
             item = item,
             fromLibrary = fromLibrary || origin == null,
@@ -319,7 +343,7 @@ class UiState(private val vm: LauncherViewModel) {
         val previewPage = preview.pages[page]
         val placed = GridPacker.pack(previewPage, g.grid).placed
         val hit = placed.firstOrNull { col in it.col until it.col + it.cols && row in it.row until it.row + it.rows }
-        if (hit != null) {
+        if (hit != null && hit.item !is GapItem) {
             if (hit.item.id == item.id) return s.target
             if (item is AppItem && hit.item !is WidgetItem) {
                 val cx = g.gridLeft + (hit.col + 0.5f) * g.cellW
@@ -327,10 +351,9 @@ class UiState(private val vm: LauncherViewModel) {
                 val r = g.iconPx * 0.36f
                 if ((p - Offset(cx, cy)).getDistance() < r) return DropTarget.Merge(hit.item.id)
             }
-            return DropTarget.Insert(Location.Page(page, previewPage.indexOf(hit.item).coerceAtLeast(0)))
         }
-        val basePage = base.pages.getOrElse(page) { emptyList() }
-        return DropTarget.Insert(Location.Page(page, GridPacker.insertIndexForCell(basePage, g.grid, col, row)))
+        // Exactly the cell under the finger: icons stay where you put them.
+        return DropTarget.Insert(Location.Cell(page, col, row))
     }
 
     private fun mergeTargetInDock(preview: HomeLayout, g: HomeGeometry, p: Offset, item: HomeItem): DropTarget? {
@@ -349,6 +372,7 @@ class UiState(private val vm: LauncherViewModel) {
         val s = drag ?: return
         // A target still waiting out its delay counts if the finger has rested on it at all.
         val target = s.pending?.takeIf { it !is DropTarget.Merge } ?: s.target
+        landing = Landing(s.item, s.ghostTopLeft, s.ghostSize, s.ghostBitmap, merge = target is DropTarget.Merge)
         drag = null
         when (target) {
             is DropTarget.Insert -> vm.move(s.item, target.at)

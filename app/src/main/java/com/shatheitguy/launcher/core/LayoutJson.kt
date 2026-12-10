@@ -37,6 +37,7 @@ object LayoutJson {
                         .put("apps", JSONArray().apply { item.apps.forEach { put(it) } })
                     is WidgetItem -> JSONObject().put("t", "widget").put("wid", item.widgetId)
                         .put("p", item.provider).put("s", item.size.name)
+                    is GapItem -> JSONObject().put("t", "gap").put("id", item.gapId)
                 }
             )
         }
@@ -48,6 +49,7 @@ object LayoutJson {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             when (o.optString("t")) {
                 "app" -> o.optString("k").takeIf { it.isNotBlank() }?.let(::AppItem)
+                "gap" -> o.optString("id").takeIf { it.isNotBlank() }?.let(::GapItem)
                 "folder" -> {
                     val apps = o.optJSONArray("apps") ?: JSONArray()
                     val keys = (0 until apps.length()).mapNotNull { apps.optString(it).ifBlank { null } }

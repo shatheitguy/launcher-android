@@ -249,11 +249,17 @@ private fun FolderApp(
     val iconTopPx = with(density) { iconTop.toPx() }
     val iconPx = with(density) { m.icon.toPx() }
     var pressed by remember { mutableStateOf(false) }
+    val landing = ui.landing
+    if (landing != null && !landing.merge && landing.item.id == item.id) LaunchedEffect(landing) {
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        landing.target = coords.value?.boundsInRootSafe()
+    }
     Box(
         Modifier
             .width(cellW)
             .height(cellH)
-            .alpha(if (ui.drag?.item?.id == item.id) 0f else 1f)
+            .alpha(if (ui.drag?.item?.id == item.id || ui.landing?.let { !it.merge && it.item.id == item.id } == true) 0f else 1f)
             .launcherPress(
                 ui, ui.jiggle, haptic, { coords.value },
                 onPress = { pressed = it && !ui.jiggle },
@@ -333,6 +339,7 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
     val actions = ArrayList<MenuRow>()
     val system = ArrayList<MenuRow>()
     when (item) {
+        is com.shatheitguy.launcher.core.GapItem -> Unit
         is AppItem -> {
             shortcuts.forEach { (s, icon) ->
                 actions += MenuRow((s.shortLabel ?: s.longLabel ?: "").toString(), bitmap = icon) {
@@ -382,6 +389,7 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
                 .graphicsLayer { scaleX = 1.06f; scaleY = 1.06f }
         ) {
             when (item) {
+        is com.shatheitguy.launcher.core.GapItem -> Unit
                 is AppItem -> IconImage(vm.repo.icons[item.key], with(density) { b.width.toDp() })
                 is FolderItem -> FolderTile(item, vm.repo.icons, with(density) { b.width.toDp() })
                 is WidgetItem -> item.builtin?.let {
@@ -437,7 +445,7 @@ private fun MenuRowView(row: MenuRow) {
     ) {
         BasicText(
             row.title,
-            style = TextStyle(color = color, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+            style = TextStyle(fontFamily = Inter, color = color, fontSize = 16.sp, letterSpacing = (-0.2).sp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -522,9 +530,9 @@ fun IosAlert(title: String, message: String, buttons: List<Pair<Triple<String, B
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(18.dp))
-        BasicText(title, style = TextStyle(color = p.menuText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), modifier = Modifier.padding(horizontal = 16.dp))
+        BasicText(title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(4.dp))
-        BasicText(message, style = TextStyle(color = p.menuText, fontSize = 13.sp, textAlign = TextAlign.Center), modifier = Modifier.padding(horizontal = 16.dp))
+        BasicText(message, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 13.sp, textAlign = TextAlign.Center), modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(18.dp))
         buttons.forEach { (spec, action) ->
             val (label, destructive, bold) = spec
@@ -535,7 +543,7 @@ fun IosAlert(title: String, message: String, buttons: List<Pair<Triple<String, B
             ) {
                 BasicText(
                     label,
-                    style = TextStyle(
+                    style = TextStyle(fontFamily = Inter, 
                         color = if (destructive) p.destructive else p.accent,
                         fontSize = 17.sp,
                         fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,

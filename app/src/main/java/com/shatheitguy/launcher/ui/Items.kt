@@ -104,7 +104,7 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pre
     onDragStart: (Offset, Rect) -> Unit,
     down: androidx.compose.ui.input.pointer.PointerInputChange,
 ) {
-    if (true) {
+    if (true) { // plain block: a lambda here would break the restricted pointer scope
         val slop = viewConfiguration.touchSlop
         val timeout = if (jiggle) 170L else viewConfiguration.longPressTimeoutMillis
         // 1 = tap, 2 = cancelled (moved / taken by someone else), null = held long enough
@@ -235,7 +235,7 @@ fun Badge(count: Int, iconSize: Dp, modifier: Modifier = Modifier) {
     ) {
         BasicText(
             BadgeCounter.label(count),
-            style = TextStyle(color = Color.White, fontSize = (h.value * 0.58f).sp, fontWeight = FontWeight.SemiBold),
+            style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = (h.value * 0.58f).sp, fontWeight = FontWeight.SemiBold),
         )
     }
 }
