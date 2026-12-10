@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,9 @@ import androidx.core.graphics.drawable.toBitmap
 import com.shatheitguy.launcher.BuildConfig
 import com.shatheitguy.launcher.core.WidgetSize
 import com.shatheitguy.launcher.data.Badges
+import com.shatheitguy.launcher.data.ICONS_BUILTIN
+import com.shatheitguy.launcher.data.ICONS_SYSTEM
+import com.shatheitguy.launcher.data.IconPack
 import com.shatheitguy.launcher.data.SwipeDownAction
 import com.shatheitguy.launcher.data.Widgets
 import kotlinx.coroutines.Dispatchers
@@ -198,6 +202,24 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
             item {
                 Group("Notification badges", footer = "Badges need notification access. Home only counts notifications; it never reads them aloud, shows or dismisses them.") {
                     Row("Badges", value = if (badgesOn) "On" else "Turn On…", accent = !badgesOn) { Actions.openBadgeAccess(context) }
+                }
+            }
+            item {
+                val packs by produceState(emptyList<Pair<String, String>>()) {
+                    value = withContext(Dispatchers.IO) { IconPack.installed(context) }
+                }
+                val source by vm.prefs.iconSource.collectAsStateCompat()
+                Group(
+                    "App icons",
+                    footer = "Home icons are Home's own original designs for common apps like Phone, Messages, Camera, Settings, Calendar and Weather; other apps keep their icons. Every icon is shaped to the same rounded square. Icon packs from the Play Store also work.",
+                ) {
+                    Choice("Home icons", source == ICONS_BUILTIN) { vm.setIconSource(ICONS_BUILTIN) }
+                    Divider()
+                    Choice("Apps' own icons", source == ICONS_SYSTEM) { vm.setIconSource(ICONS_SYSTEM) }
+                    packs.forEach { (pkg, label) ->
+                        Divider()
+                        Choice(label, source == pkg) { vm.setIconSource(pkg) }
+                    }
                 }
             }
             item {

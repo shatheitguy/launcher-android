@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override fun onResume() {
         super.onResume()
         defaultHomeState = Actions.isDefaultHome(this)
+        vm.repo.refreshDatedIcons()
         badgeAccessState = Badges.isAccessGranted(this)
         if (badgeAccessState) {
             runCatching { NotificationListenerService.requestRebind(ComponentName(this, BadgeListener::class.java)) }

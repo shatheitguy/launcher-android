@@ -104,6 +104,10 @@ class IconFactory(private val context: Context) {
         return pts.all { (x, y) -> Color.alpha(b.getPixel(x, y)) > 200 }
     }
 
+    /** Adds the work-profile badge when [user] isn't the main user. */
+    fun badgeIfNeeded(bmp: Bitmap, user: UserHandle?): Bitmap =
+        if (user != null && user != Process.myUserHandle()) badge(bmp, user) else bmp
+
     private fun badge(bmp: Bitmap, user: UserHandle): Bitmap {
         val badged = context.packageManager.getUserBadgedIcon(BitmapDrawable(context.resources, bmp), user)
         val out = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)

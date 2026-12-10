@@ -37,8 +37,8 @@ import java.util.UUID
  * the layout is written to disk on every change, so nothing is lost to rotation or process death.
  */
 class LauncherViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
-    val repo = AppRepository(app, viewModelScope)
     val prefs = Prefs(app)
+    val repo = AppRepository(app, viewModelScope, prefs.iconSource.value)
     val widgets = Widgets(app)
     private val store = LayoutStore(app, viewModelScope)
 
@@ -157,6 +157,11 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
     fun renameFolder(folderId: String, name: String) = edit { l, _ -> LayoutOps.renameFolder(l, folderId, name) }
 
     fun recordLaunch(key: AppKey) = prefs.recordLaunch(key)
+
+    fun setIconSource(source: String) {
+        prefs.setIconSource(source)
+        repo.setIconSource(source)
+    }
 
     fun usageOf(key: AppKey): Double {
         val now = System.currentTimeMillis()

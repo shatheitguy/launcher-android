@@ -66,6 +66,9 @@ class LayoutStore(context: Context, private val scope: CoroutineScope) {
 
 enum class SwipeDownAction { SEARCH, NOTIFICATIONS }
 
+const val ICONS_BUILTIN = "builtin"
+const val ICONS_SYSTEM = "system"
+
 /** Small settings and the launch history used for Suggestions and search order. */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
@@ -79,6 +82,11 @@ class Prefs(context: Context) {
     )
     val swipeDown: StateFlow<SwipeDownAction> = _swipeDown
     fun setSwipeDown(v: SwipeDownAction) { sp.edit().putString("swipe_down", v.name).apply(); _swipeDown.value = v }
+
+    /** "builtin" (Home's own icon set), "system" (each app's icon) or an icon pack's package name. */
+    private val _iconSource = MutableStateFlow(sp.getString("icon_source", ICONS_BUILTIN) ?: ICONS_BUILTIN)
+    val iconSource: StateFlow<String> = _iconSource
+    fun setIconSource(v: String) { sp.edit().putString("icon_source", v).apply(); _iconSource.value = v }
 
     private val _usage = MutableStateFlow(readUsage())
     val usage: StateFlow<Map<AppKey, UsageScore.Entry>> = _usage

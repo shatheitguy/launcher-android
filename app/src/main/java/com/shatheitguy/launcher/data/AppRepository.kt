@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.shatheitguy.launcher.core.AppFacts
 import com.shatheitguy.launcher.core.AppKey
 import com.shatheitguy.launcher.core.AppKeys
+import com.shatheitguy.launcher.core.IconRole
+import com.shatheitguy.launcher.core.RoleMatcher
 import com.shatheitguy.launcher.core.SearchRanker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +48,7 @@ data class AppInfo(
  * Installed launchable apps across all profiles, kept current through LauncherApps callbacks.
  * Icons are rendered once off the main thread into [icons].
  */
-class AppRepository(private val context: Context, private val scope: CoroutineScope) {
+class AppRepository(private val context: Context, private val scope: CoroutineScope, initialIconSource: String) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val iconFactory = IconFactory(context)
@@ -60,6 +62,47 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     val icons = mutableStateMapOf<AppKey, ImageBitmap>()
 
     private val iconPx = (72 * context.resources.displayMetrics.density).toInt().coerceIn(96, 216)
+
+    @Volatile private var iconSource: String = initialIconSource
+    @Volatile private var iconPack: IconPack? = null
+    @Volatile private var roleDefaults: Map<IconRole, String> = emptyMap()
+    private var iconJob: Job? = null
+
+    /** Switches between Home's icon set, apps' own icons and an icon pack, then redraws every icon. */
+    fun setIconSource(source: String) {
+        if (source == iconSource) return
+        iconSource = source
+        iconJob?.cancel()
+        iconJob = scope.launch {
+            withContext(Dispatchers.IO) { loadIconPack() }
+            renderAll(_apps.value)
+        }
+    }
+
+    private fun loadIconPack() {
+        val src = iconSource
+        iconPack = if (src == ICONS_BUILTIN || src == ICONS_SYSTEM) null else IconPack.load(context, src)
+    }
+
+    /** Redraws icons that show the date (the built-in Calendar icon). */
+    fun refreshDatedIcons() {
+        if (iconSource != ICONS_BUILTIN) return
+        val dated = _apps.value.filter { RoleMatcher.roleFor(it.pkg, it.label, roleDefaults) == IconRole.CALENDAR }
+        if (dated.isNotEmpty()) scope.launch { renderAll(dated) }
+    }
+
+    private suspend fun renderAll(list: List<AppInfo>) {
+        list.chunked(16).forEach { chunk ->
+            val rendered = withContext(Dispatchers.Default) {
+                chunk.mapNotNull { app -> runCatching { app.key to renderIcon(app) }.getOrNull() }
+            }
+            rendered.forEach { (k, v) -> icons[k] = v }
+        }
+    }
+
+    private val dateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) = refreshDatedIcons()
+    }
     private var reloadJob: Job? = null
     private val dirtyPackages = HashSet<String>()
 
@@ -75,11 +118,17 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
 
     fun start() {
         launcherApps.registerCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED); addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(context, dateReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        scope.launch(Dispatchers.IO) { loadIconPack() }
         scheduleReload(0)
     }
 
     fun stop() {
         runCatching { launcherApps.unregisterCallback(callback) }
+        runCatching { context.unregisterReceiver(dateReceiver) }
     }
 
     private fun changed(pkg: String) {
@@ -97,20 +146,20 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     }
 
     private suspend fun reload() {
-        val list = withContext(Dispatchers.IO) { query() }
+        val list = withContext(Dispatchers.IO) { roleDefaults = resolveRoleDefaults(); query() }
         val dirty = synchronized(dirtyPackages) { HashSet(dirtyPackages).also { dirtyPackages.clear() } }
+        // The chosen icon pack was updated or removed: reload it and redraw everything.
+        val packChanged = iconSource in dirty
+        if (packChanged) withContext(Dispatchers.IO) { loadIconPack() }
         _apps.value = list
         _loaded.value = true
         // Render icons: changed packages again, everything else only if missing.
         val keys = list.map { it.key }.toSet()
         icons.keys.filter { it !in keys }.forEach { icons.remove(it) }
-        val todo = list.filter { it.key !in icons || it.pkg in dirty }
-        todo.chunked(16).forEach { chunk ->
-            val rendered = withContext(Dispatchers.Default) {
-                chunk.mapNotNull { app -> runCatching { app.key to renderIcon(app) }.getOrNull() }
-            }
-            rendered.forEach { (k, v) -> icons[k] = v }
-        }
+        // A changed default app (new browser, say) can move a built-in icon, so redraw on any change.
+        val todo = if (packChanged || dirty.isNotEmpty() && iconSource == ICONS_BUILTIN) list
+        else list.filter { it.key !in icons || it.pkg in dirty }
+        renderAll(todo)
     }
 
     private fun query(): List<AppInfo> {
@@ -148,11 +197,47 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     private fun renderIcon(app: AppInfo): ImageBitmap {
         val info = launcherApps.resolveActivity(Intent(Intent.ACTION_MAIN).setComponent(app.component)
             .addCategory(Intent.CATEGORY_LAUNCHER), app.user)
+        when (iconSource) {
+            ICONS_BUILTIN -> RoleMatcher.roleFor(app.pkg, app.label, roleDefaults)?.let { role ->
+                return iconFactory.badgeIfNeeded(BuiltinIcons.render(role, iconPx), app.user).asImageBitmap()
+            }
+            ICONS_SYSTEM -> Unit
+            else -> iconPack?.drawableFor(app.component)?.let { d ->
+                return iconFactory.create(d, iconPx, app.user).asImageBitmap()
+            }
+        }
         val drawable = info?.getIcon(DisplayMetrics.DENSITY_XXXHIGH)
         return iconFactory.create(drawable, iconPx, app.user).asImageBitmap()
     }
 
     fun find(key: AppKey): AppInfo? = _apps.value.firstOrNull { it.key == key }
+
+    /** Which package handles each common job on this device, for the built-in icon set. */
+    private fun resolveRoleDefaults(): Map<IconRole, String> {
+        val pm = context.packageManager
+        fun resolve(i: Intent): String? = runCatching {
+            pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        }.getOrNull()?.takeIf { it != "android" && !it.contains("resolver") }
+        fun category(cat: String) = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat)
+        val out = HashMap<IconRole, String>()
+        fun put(role: IconRole, i: Intent) { resolve(i)?.let { out[role] = it } }
+        put(IconRole.PHONE, Intent(Intent.ACTION_DIAL))
+        put(IconRole.MESSAGES, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
+        put(IconRole.CAMERA, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+        put(IconRole.SETTINGS, Intent(android.provider.Settings.ACTION_SETTINGS))
+        put(IconRole.CLOCK, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+        put(IconRole.CALENDAR, category(Intent.CATEGORY_APP_CALENDAR))
+        put(IconRole.PHOTOS, category(Intent.CATEGORY_APP_GALLERY))
+        put(IconRole.MAIL, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))
+        put(IconRole.MAPS, category(Intent.CATEGORY_APP_MAPS))
+        put(IconRole.WEATHER, category("android.intent.category.APP_WEATHER"))
+        put(IconRole.BROWSER, Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
+        put(IconRole.CONTACTS, category(Intent.CATEGORY_APP_CONTACTS))
+        put(IconRole.CALCULATOR, category(Intent.CATEGORY_APP_CALCULATOR))
+        put(IconRole.FILES, category("android.intent.category.APP_FILES"))
+        put(IconRole.MUSIC, category(Intent.CATEGORY_APP_MUSIC))
+        return out
+    }
 
     /** Package names of the device's default phone, messages, browser and camera apps, then a few more. */
     fun preferredDockPackages(): List<String> {
