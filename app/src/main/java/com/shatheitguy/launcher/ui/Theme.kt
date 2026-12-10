@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -153,7 +156,14 @@ fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier = drawWit
     val stroke = 1.1.dp.toPx()
     val glow = Stroke(width = stroke * 7f)
     val edge = Stroke(width = stroke)
-    onDrawBehind {
+    // Clipping to a curved shape, wide glow strokes and gradients are costly to redraw every
+    // frame (edit mode wobbles and drags redraw constantly), so the glass is painted once into
+    // an image for this size and that image is reused.
+    val iw = size.width.toInt()
+    val ih = size.height.toInt()
+    if (iw <= 0 || ih <= 0) return@drawWithCache onDrawBehind { }
+    val image = ImageBitmap(iw, ih)
+    CanvasDrawScope().draw(this, layoutDirection, Canvas(image), size) {
         drawPath(path, body)
         clipPath(path) {
             drawRect(sheen)
@@ -162,4 +172,5 @@ fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier = drawWit
         drawPath(path, rim, alpha = 0.9f, style = edge)
         if (border.alpha > 0f) drawPath(path, border.copy(alpha = border.alpha * 0.25f), style = edge)
     }
+    onDrawBehind { drawImage(image) }
 }

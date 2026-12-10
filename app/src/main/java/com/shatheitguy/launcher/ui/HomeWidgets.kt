@@ -79,7 +79,8 @@ fun BuiltinWidgetView(
     Box(modifier.clip(smoothRect(24.dp))) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Type scales with the tile, so a small widget on a phone and on a tablet look alike.
-            val unit = min(maxWidth.value, maxHeight.value * if (size == WidgetSize.MEDIUM) 2.1f else 1f) / 160f
+            // One unit is 1/160 of a small widget's side: a medium widget is two small ones wide.
+            val unit = min(maxWidth.value / (size.cols / 2f), maxHeight.value / (size.rows / 2f)) / 160f
             when (kind) {
                 BuiltinWidget.WEATHER -> WeatherWidget(size, weather, weatherAllowed, unit)
                 BuiltinWidget.CALENDAR -> CalendarWidget(size, unit)

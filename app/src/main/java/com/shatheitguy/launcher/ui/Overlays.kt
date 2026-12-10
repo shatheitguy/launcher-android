@@ -284,8 +284,8 @@ private fun FolderApp(
             badge = vm.badgeFor(key),
             showMinus = ui.jiggle,
             cellWidth = cellW,
-            modifier = Modifier.padding(top = iconTop).jiggle(ui.jiggle, jiggleTime, key.hashCode()),
-            iconModifier = Modifier.trackCoords(coords),
+            modifier = Modifier.padding(top = iconTop),
+            iconModifier = Modifier.trackCoords(coords).jiggle(ui.jiggle, jiggleTime, key.hashCode()),
             pressed = pressed,
         )
     }

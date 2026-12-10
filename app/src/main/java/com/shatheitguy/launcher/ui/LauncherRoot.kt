@@ -6,6 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
@@ -453,8 +457,8 @@ fun HomeItemView(
                     badge = vm.badgeFor(item.key),
                     showMinus = jiggle,
                     cellWidth = m.cellW,
-                    modifier = Modifier.padding(top = m.iconTop).jiggle(jiggle, jiggleTime, seed),
-                    iconModifier = Modifier.trackCoords(coords),
+                    modifier = Modifier.padding(top = m.iconTop),
+                    iconModifier = Modifier.trackCoords(coords).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }
@@ -482,8 +486,8 @@ fun HomeItemView(
                     badge = item.apps.sumOf { vm.badgeFor(it) },
                     showMinus = false,
                     cellWidth = m.cellW,
-                    modifier = Modifier.padding(top = m.iconTop).jiggle(jiggle, jiggleTime, seed),
-                    iconModifier = Modifier.trackCoords(coords),
+                    modifier = Modifier.padding(top = m.iconTop),
+                    iconModifier = Modifier.trackCoords(coords).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }
@@ -705,12 +709,8 @@ private fun DragGhost(vm: LauncherViewModel, ui: UiState, m: Metrics) {
         Modifier
             .offset { IntOffset(s.ghostTopLeft.x.roundToInt(), s.ghostTopLeft.y.roundToInt()) }
             .size(w, h)
-            .graphicsLayer {
-                scaleX = lift.value; scaleY = lift.value
-                shadowElevation = 18.dp.toPx() * (lift.value - 1f) / 0.14f
-                shape = ghostShape(s.item)
-                clip = false
-            }
+            .graphicsLayer { scaleX = lift.value; scaleY = lift.value }
+            .softShadow(ghostShape(s.item)) { ((lift.value - 1f) / 0.14f).coerceIn(0f, 1f) }
     ) { GhostContent(vm, s.item, w, s.ghostBitmap) }
 }
 
@@ -751,8 +751,40 @@ private fun LandingGhost(vm: LauncherViewModel, ui: UiState) {
             .graphicsLayer {
                 scaleX = scale.value; scaleY = scale.value
                 this.alpha = alpha.value
-                shadowElevation = (18.dp.toPx() * ((scale.value - 1f) / 0.14f)).coerceAtLeast(0f)
-                shape = ghostShape(l.item)
             }
+            .softShadow(ghostShape(l.item)) { ((scale.value - 1f) / 0.14f).coerceIn(0f, 1f) }
     ) { GhostContent(vm, l.item, w, l.bitmap) }
 }
+
+/**
+ * A soft drop shadow painted once into an image (a blurred copy of [shape]) and then just drawn,
+ * so a lifted icon can move every frame without the shadow being worked out again.
+ * [strength] (0 to 1) fades it in as the icon lifts.
+ */
+private fun Modifier.softShadow(shape: androidx.compose.ui.graphics.Shape, strength: () -> Float): Modifier =
+    drawWithCache {
+        val blur = 14.dp.toPx()
+        val pad = (blur * 2).toInt()
+        val iw = size.width.toInt() + pad * 2
+        val ih = size.height.toInt() + pad * 2
+        if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind { }
+        val bmp = android.graphics.Bitmap.createBitmap(iw, ih, android.graphics.Bitmap.Config.ALPHA_8)
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = androidx.compose.ui.graphics.Path().apply { addOutline(outline) }.asAndroidPath()
+        path.offset(pad.toFloat(), pad.toFloat())
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        android.graphics.Canvas(bmp).drawPath(path, paint)
+        val image = bmp.asImageBitmap()
+        val dy = 8.dp.toPx()
+        onDrawBehind {
+            val a = strength()
+            if (a > 0.01f) drawImage(
+                image, topLeft = Offset(-pad.toFloat(), -pad.toFloat() + dy * a),
+                alpha = 0.38f * a,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.Black),
+            )
+        }
+    }
