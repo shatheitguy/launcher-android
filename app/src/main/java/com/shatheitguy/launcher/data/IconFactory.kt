@@ -81,23 +81,30 @@ class IconFactory(private val context: Context) {
         val inset = size / 4
         val l = -inset
         val r = size + inset
-        icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
-        // A coloured background is darkened here; a white one is swapped for the dark tile
-        // afterwards by darkenWhiteBacking, so every white-backed icon gets the same tile.
-        if (dark && !whiteBacked(icon.background, size)) canvas.drawColor(0xD6141416.toInt())
+        val plain = dark && (icon.background == null || hasLogo(icon.foreground, size))
+        if (plain) {
+            // Like iOS, every background becomes the same dark tile and the logo stays on top.
+            canvas.drawPaint(Paint().apply {
+                shader = android.graphics.LinearGradient(0f, 0f, 0f, size.toFloat(), BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, android.graphics.Shader.TileMode.CLAMP)
+            })
+        } else {
+            icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
+            // The logo lives in the background layer itself: darken it rather than replace it.
+            if (dark) canvas.drawColor(0xD6141416.toInt())
+        }
         icon.foreground?.let { it.setBounds(l, l, r, r); it.draw(canvas) }
     }
 
-    private fun whiteBacked(bg: Drawable?, size: Int): Boolean {
-        if (bg == null) return true
-        val n = 12
+    /** True when the foreground layer holds the logo (enough of it is opaque), not an empty layer. */
+    private fun hasLogo(fg: Drawable?, size: Int): Boolean {
+        if (fg == null) return false
+        val n = 24
         val probe = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
         val inset = size / 4
-        Canvas(probe).apply { scale(n.toFloat() / size, n.toFloat() / size); bg.setBounds(-inset, -inset, size + inset, size + inset); bg.draw(this) }
-        val edge = listOf(0 to 0, n / 2 to 0, n - 1 to 0, 0 to n / 2, n - 1 to n / 2, 0 to n - 1, n / 2 to n - 1, n - 1 to n - 1)
-        val white = edge.all { (x, y) -> val c = probe.getPixel(x, y); minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205 }
+        Canvas(probe).apply { scale(n.toFloat() / size, n.toFloat() / size); fg.setBounds(-inset, -inset, size + inset, size + inset); fg.draw(this) }
+        val px = IntArray(n * n).also { probe.getPixels(it, 0, n, 0, 0, n, n) }
         probe.recycle()
-        return white
+        return px.count { Color.alpha(it) > 128 } >= n * n / 25
     }
 
     private fun drawLegacy(canvas: Canvas, icon: Drawable, size: Int) {
@@ -130,7 +137,7 @@ class IconFactory(private val context: Context) {
         val px = IntArray(w * h)
         b.getPixels(px, 0, w, 0, 0, w, h)
         fun light(c: Int): Boolean {
-            if (Color.alpha(c) < 200) return false
+            if (Color.alpha(c) < 8) return false
             val r = Color.red(c); val g = Color.green(c); val bl = Color.blue(c)
             return minOf(r, g, bl) > 205 && maxOf(r, g, bl) - minOf(r, g, bl) < 30
         }
@@ -152,7 +159,7 @@ class IconFactory(private val context: Context) {
             val x = j % w
             val y = j / w
             val t = y.toFloat() / h
-            px[j] = blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, t)
+            px[j] = (blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, t) and 0x00FFFFFF) or (px[j] and 0xFF000000.toInt())
             if (x > 0) push(px, seen, stack, j - 1, ::light).let { if (it) stack[top++] = j - 1 }
             if (x < w - 1) push(px, seen, stack, j + 1, ::light).let { if (it) stack[top++] = j + 1 }
             if (y > 0) push(px, seen, stack, j - w, ::light).let { if (it) stack[top++] = j - w }
@@ -160,11 +167,18 @@ class IconFactory(private val context: Context) {
         }
         // Soften the seam: pixels next to the new backing that are still light-ish fade halfway.
         for (j in px.indices) {
-            if (seen[j] || Color.alpha(px[j]) < 200) continue
+            if (seen[j] || Color.alpha(px[j]) < 8) continue
             val x = j % w
             val near = (x > 0 && seen[j - 1]) || (x < w - 1 && seen[j + 1]) || (j >= w && seen[j - w]) || (j + w < px.size && seen[j + w])
-            if (near && minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j])) > 150) {
-                px[j] = blend(px[j], BuiltinIcons.DARK_BOTTOM, 0.6f)
+            val y = j / w
+            val edge = x < m * 2 || x >= w - m * 2 || y < m * 2 || y >= h - m * 2
+            val lo = minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
+            val hi = maxOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
+            // Greyish pixels touching the new backing fade into it: fully near the tile's edge,
+            // in proportion to how light they are beside the logo.
+            if (near && hi - lo < 40 && lo > 60) {
+                val t = if (edge) 1f else ((lo - 60) / 145f).coerceIn(0f, 0.85f)
+                px[j] = (blend(px[j], BuiltinIcons.DARK_BOTTOM, t) and 0x00FFFFFF) or (px[j] and 0xFF000000.toInt())
             }
         }
         if (filled > 0) b.setPixels(px, 0, w, 0, 0, w, h)

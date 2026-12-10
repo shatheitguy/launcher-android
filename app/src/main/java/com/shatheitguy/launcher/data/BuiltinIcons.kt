@@ -99,17 +99,29 @@ object BuiltinIcons {
             IconRole.MUSIC -> music()
         }
 
-        /** A handset: a thick curved bar with rounded ear and mouth pieces. */
+        /**
+         * A classic handset: a slim, gently curved grip with a rounded earpiece and mouthpiece,
+         * tilted with the earpiece upper left. The grip is a row of overlapping discs along a curve,
+         * so every part is one solid colour with no seams.
+         */
         private fun phone() {
             c.save()
             c.rotate(-45f, s / 2, s / 2)
-            val p = Path().apply {
-                moveTo(0.30f * s, 0.40f * s)
-                cubicTo(0.30f * s, 0.62f * s, 0.70f * s, 0.62f * s, 0.70f * s, 0.40f * s)
+            val bulge = 0.08f
+            val steps = 80
+            for (i in 0..steps) {
+                val t = i / steps.toFloat()
+                val u = 1 - t
+                val x = u * u * u * 0.40f + 3 * u * u * t * (0.40f - bulge) + 3 * u * t * t * (0.40f - bulge) + t * t * t * 0.40f
+                val y = u * u * u * 0.27f + 3 * u * u * t * 0.42f + 3 * u * t * t * 0.58f + t * t * t * 0.73f
+                circle(x, y, 0.058f, white)
             }
-            c.drawPath(p, inkStroke(0.11f))
-            round(0.22f, 0.30f, 0.38f, 0.44f, 0.05f, white)
-            round(0.62f, 0.30f, 0.78f, 0.44f, 0.05f, white)
+            for ((cy, tilt) in listOf(0.25f to -6f, 0.75f to 6f)) {
+                c.save()
+                c.rotate(tilt, 0.40f * s, cy * s)
+                round(0.33f, cy - 0.10f, 0.63f, cy + 0.10f, 0.084f, white)
+                c.restore()
+            }
             c.restore()
         }
 
