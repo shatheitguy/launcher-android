@@ -1,5 +1,7 @@
 package com.shatheitguy.launcher.data
 
+import com.shatheitguy.launcher.core.CloneFilter
+
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -181,12 +183,23 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
             val activities = runCatching { launcherApps.getActivityList(null, user) }.getOrElse {
                 Log.w(TAG, "getActivityList failed for $user", it); emptyList()
             }
+            val clone = isCloneProfile(user)
             for (a in activities) {
                 if (a.componentName.packageName == context.packageName) continue
+                if (clone && !CloneFilter.isMessaging(a.componentName.packageName, a.label?.toString().orEmpty())) continue
                 out += toInfo(a, user, serial)
             }
         }
         return out.sortedBy { SearchRanker.normalize(it.label) }
+    }
+
+    /** Android's clone profile ("Dual apps"); Android 15+ tells launchers which profile is which. */
+    private fun isCloneProfile(user: UserHandle): Boolean {
+        if (user == Process.myUserHandle() || android.os.Build.VERSION.SDK_INT < 35) return false
+        return runCatching {
+            val info = LauncherApps::class.java.getMethod("getLauncherUserInfo", UserHandle::class.java).invoke(launcherApps, user)
+            info?.javaClass?.getMethod("getUserType")?.invoke(info) == "android.os.usertype.profile.CLONE"
+        }.getOrDefault(false)
     }
 
     private fun toInfo(a: LauncherActivityInfo, user: UserHandle, serial: Long): AppInfo {

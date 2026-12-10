@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home: an iOS-style launcher for Android phones and tablets</title>
+<meta name="description" content="Home is a free, open-source launcher for Android with an iOS-inspired look: glass dock, App Library, widgets, light and dark icons, its own gestures and buttons, and a card-style Recent apps screen.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --ink: #f5f5f7;
+    --faint: rgba(245, 245, 247, .68);
+    --glass: rgba(255, 255, 255, .08);
+    --glass-strong: rgba(255, 255, 255, .14);
+    --edge: rgba(255, 255, 255, .16);
+    --accent: #6f9bff;
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--sans); line-height: 1.55;
+    background:
+      radial-gradient(900px 600px at 15% -5%, rgba(91, 140, 255, .45), transparent 60%),
+      radial-gradient(800px 600px at 95% 15%, rgba(255, 111, 168, .30), transparent 60%),
+      radial-gradient(900px 700px at 50% 110%, rgba(142, 91, 255, .35), transparent 60%),
+      #0b0b14;
+    background-attachment: fixed;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  .glass {
+    background: var(--glass); border: 1px solid var(--edge); border-radius: 26px;
+    -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+  }
+
+  header.top { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; color: var(--ink); text-decoration: none; }
+  .brand img { width: 36px; height: 36px; }
+  nav { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  nav a { color: var(--ink); text-decoration: none; margin-left: 18px; font-weight: 600; font-size: 15px; opacity: .85; }
+  nav a:hover { opacity: 1; color: var(--accent); }
+
+  .hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items: center; padding: 40px 0 70px; }
+  h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.04; letter-spacing: -.03em; margin: 0 0 18px; }
+  h1 span { background: linear-gradient(90deg, #8fb2ff, #c59bff, #ff9cc5); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: 19px; color: var(--faint); margin: 0 0 28px; max-width: 34em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px; padding: 14px 24px; border-radius: 999px;
+    font-weight: 700; font-size: 16px; text-decoration: none; color: #0b0b14; background: #fff;
+    box-shadow: 0 10px 30px rgba(111, 155, 255, .35);
+  }
+  .btn.ghost { color: var(--ink); background: var(--glass-strong); border: 1px solid var(--edge); box-shadow: none; }
+  .small { font-size: 14px; color: var(--faint); margin-top: 16px; }
+
+  .device { justify-self: center; width: min(400px, 86vw); aspect-ratio: 10 / 16; border-radius: 36px; padding: 10px; background: #1a1a22; border: 1px solid var(--edge); box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+  .device img { width: 100%; height: 100%; object-fit: cover; border-radius: 27px; display: block; background: #222; }
+
+  section { padding: 60px 0; }
+  h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -.02em; margin: 0 0 10px; }
+  .sub { color: var(--faint); margin: 0 0 32px; font-size: 17px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { padding: 22px; }
+  .card h3 { margin: 10px 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--faint); font-size: 15px; }
+  .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: var(--glass-strong); border: 1px solid var(--edge); }
+
+  .shots { display: flex; gap: 22px; overflow-x: auto; padding: 8px 4px 24px; scroll-snap-type: x mandatory; }
+  .shots figure { margin: 0; flex: 0 0 auto; width: 260px; scroll-snap-align: start; }
+  .shots img { width: 260px; aspect-ratio: 10 / 16; object-fit: cover; border-radius: 28px; border: 1px solid var(--edge); display: block; background: #1a1a22; }
+  .shots figcaption { text-align: center; color: var(--faint); font-size: 14px; margin-top: 10px; }
+
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+  ol.steps li { counter-increment: s; padding: 18px 20px 18px 64px; position: relative; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 18px; top: 16px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: #fff; color: #0b0b14; }
+  ol.steps b { display: block; margin-bottom: 2px; }
+  ol.steps span { color: var(--faint); font-size: 15px; }
+
+  .privacy { padding: 26px; }
+  .privacy p { margin: 0 0 10px; color: var(--faint); }
+  .privacy p:last-child { margin-bottom: 0; }
+
+  footer { padding: 40px 0 60px; color: var(--faint); font-size: 14px; text-align: center; }
+  footer a { color: var(--faint); }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; text-align: center; padding-top: 20px; }
+    .lead { margin-left: auto; margin-right: auto; }
+    .cta { justify-content: center; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    nav a:not(.gh) { display: none; }
+  }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./"><img src="icon.svg" alt="">Home</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#screens">Screens</a>
+      <a href="#setup">Set up</a>
+      <a class="gh" href="https://github.com/shatheitguy/launcher-android">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <h1>Your Android, <span>at home.</span></h1>
+      <p class="lead">An iOS-inspired launcher for Android phones and tablets: a glass dock, the App Library, widgets, light and dark icons, its own gestures and buttons, and Recent apps as big swipeable cards.</p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/shatheitguy/launcher-android/releases/latest/download/Home-1.0.1.apk">⬇ Download for Android</a>
+        <a class="btn ghost" href="https://github.com/shatheitguy/launcher-android/releases/latest">What's new</a>
+      </div>
+      <p class="small">Free and open source. No ads, no tracking, no account. Android 8.0 and later, tablets included.</p>
+    </div>
+    <div class="device"><img src="img/shot-home.jpg" alt="Home Screen with widgets, app icons and the glass dock"></div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Everything a home screen needs</h2>
+    <p class="sub">Original code and artwork; your apps keep their own logos.</p>
+    <div class="grid">
+      <div class="card glass"><div class="ico">▦</div><h3>Pages and a glass dock</h3><p>Icons stay exactly where you drop them, gaps included. Drag in edit mode, drop one app on another to make a folder.</p></div>
+      <div class="card glass"><div class="ico">◫</div><h3>App Library</h3><p>Swipe past the last page for automatic groups, Suggestions, Recently Added, search and an A–Z list.</p></div>
+      <div class="card glass"><div class="ico">⧉</div><h3>Recent apps as cards</h3><p>Big cards with a picture of each app's last screen. Swipe a card up to close it, or Clear all at the end.</p></div>
+      <div class="card glass"><div class="ico">↑</div><h3>Its own navigation</h3><p>Swipe up for Home, hold for Recent apps, sideways for the last app. Prefer buttons? Home draws Back, Home and Recents.</p></div>
+      <div class="card glass"><div class="ico">◐</div><h3>Light and dark icons</h3><p>Dark mode puts every icon on the same dark tile and keeps its logo. Automatic follows your phone.</p></div>
+      <div class="card glass"><div class="ico">☀</div><h3>Widgets</h3><p>Home's own Weather, Calendar, Clock and Batteries widgets, plus any Android widget in three sizes.</p></div>
+      <div class="card glass"><div class="ico">⌕</div><h3>Search</h3><p>Swipe down or tap the Search pill to find apps, or search the web and the app store.</p></div>
+      <div class="card glass"><div class="ico">●</div><h3>Notification badges</h3><p>Counts on app icons once you allow notification access. Home never reads or shows the notifications.</p></div>
+      <div class="card glass"><div class="ico">✦</div><h3>Built-in wallpapers</h3><p>Four original gradient wallpapers drawn on your device, or choose your own.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="wrap">
+    <h2>A look inside</h2>
+    <p class="sub">Shown on a Lenovo tablet in dark mode; it works the same on phones.</p>
+    <div class="shots">
+      <figure><img src="img/shot-home.jpg" alt="Home Screen" loading="lazy"><figcaption>Home Screen</figcaption></figure>
+      <figure><img src="img/shot-library.jpg" alt="App Library" loading="lazy"><figcaption>App Library</figcaption></figure>
+      <figure><img src="img/shot-recents.jpg" alt="Recent apps cards" loading="lazy"><figcaption>Recent apps</figcaption></figure>
+      <figure><img src="img/shot-folder.jpg" alt="An open folder" loading="lazy"><figcaption>Folders</figcaption></figure>
+      <figure><img src="img/shot-settings.jpg" alt="Home settings" loading="lazy"><figcaption>Settings</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="wrap">
+    <h2>Set it up in a minute</h2>
+    <p class="sub">Nothing on your phone changes until you choose it.</p>
+    <ol class="steps">
+      <li class="glass"><b>Download and install the APK</b><span>Open the downloaded file and allow installing from your browser if Android asks.</span></li>
+      <li class="glass"><b>Make Home your home app</b><span>Open Home and tap <em>Choose…</em> on the banner, or go to Settings → Apps → Default apps → Home app.</span></li>
+      <li class="glass"><b>Turn on Home gestures</b><span>In Home's settings, tap Home gestures → <em>Turn On…</em>. If Android says it's a restricted setting, open Settings → Apps → Home → ⋮ → <em>Allow restricted settings</em> first.</span></li>
+      <li class="glass"><b>Allow Usage access for Recent apps</b><span>Swipe up and hold, then tap <em>Allow Usage access…</em> so Home can list the apps you used last.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Private by design</h2>
+    <div class="privacy glass">
+      <p>Home has no account, no ads and no analytics. Everything it knows about you stays on your device.</p>
+      <p>The Weather widget asks Open-Meteo for the forecast only after you allow location. Home gestures look at which app is in front and whether a keyboard is open; they never read text or controls on screen. Pictures of apps for Recent apps stay in memory and are deleted when Home restarts.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    Home is free and open source · <a href="https://github.com/shatheitguy/launcher-android">Source on GitHub</a><br>
+    Text in the app is set in Inter (SIL Open Font License). Not affiliated with Apple; no Apple artwork, icons or fonts are used.
+  </div>
+</footer>
+</body>
+</html>
