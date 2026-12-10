@@ -69,6 +69,7 @@ class IconFactory(private val context: Context) {
             else -> drawLegacy(canvas, icon, sizePx)
         }
         canvas.restore()
+        if (dark && icon != null) darkenWhiteBacking(bmp)
         if (user != null && user != Process.myUserHandle()) {
             return badge(bmp, user)
         }
@@ -81,8 +82,22 @@ class IconFactory(private val context: Context) {
         val l = -inset
         val r = size + inset
         icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
-        if (dark) canvas.drawColor(0xD6141416.toInt())
+        // A coloured background is darkened here; a white one is swapped for the dark tile
+        // afterwards by darkenWhiteBacking, so every white-backed icon gets the same tile.
+        if (dark && !whiteBacked(icon.background, size)) canvas.drawColor(0xD6141416.toInt())
         icon.foreground?.let { it.setBounds(l, l, r, r); it.draw(canvas) }
+    }
+
+    private fun whiteBacked(bg: Drawable?, size: Int): Boolean {
+        if (bg == null) return true
+        val n = 12
+        val probe = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val inset = size / 4
+        Canvas(probe).apply { scale(n.toFloat() / size, n.toFloat() / size); bg.setBounds(-inset, -inset, size + inset, size + inset); bg.draw(this) }
+        val edge = listOf(0 to 0, n / 2 to 0, n - 1 to 0, 0 to n / 2, n - 1 to n / 2, 0 to n - 1, n / 2 to n - 1, n - 1 to n - 1)
+        val white = edge.all { (x, y) -> val c = probe.getPixel(x, y); minOf(Color.red(c), Color.green(c), Color.blue(c)) > 205 }
+        probe.recycle()
+        return white
     }
 
     private fun drawLegacy(canvas: Canvas, icon: Drawable, size: Int) {
@@ -102,6 +117,68 @@ class IconFactory(private val context: Context) {
             canvas.restore()
         }
         raw.recycle()
+    }
+
+    /**
+     * Some icons (Play Store among them) carry their white backing inside the logo layer, or are
+     * one flat picture. Any near-white area that reaches the tile's edge is the backing: it turns
+     * dark, while white inside the logo stays white.
+     */
+    private fun darkenWhiteBacking(b: Bitmap) {
+        val w = b.width
+        val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        fun light(c: Int): Boolean {
+            if (Color.alpha(c) < 200) return false
+            val r = Color.red(c); val g = Color.green(c); val bl = Color.blue(c)
+            return minOf(r, g, bl) > 205 && maxOf(r, g, bl) - minOf(r, g, bl) < 30
+        }
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var top = 0
+        // Seeds: a ring just inside the tile's edge (the squircle's corners are transparent).
+        val m = (w * 0.05f).toInt().coerceAtLeast(1)
+        for (i in m until w - m) {
+            for (j in intArrayOf(m * w + i, (h - 1 - m) * w + i, i * w + m, i * w + (w - 1 - m))) {
+                if (!seen[j] && light(px[j])) { seen[j] = true; stack[top++] = j }
+            }
+        }
+        if (top == 0) return
+        var filled = 0
+        while (top > 0) {
+            val j = stack[--top]
+            filled++
+            val x = j % w
+            val y = j / w
+            val t = y.toFloat() / h
+            px[j] = blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, t)
+            if (x > 0) push(px, seen, stack, j - 1, ::light).let { if (it) stack[top++] = j - 1 }
+            if (x < w - 1) push(px, seen, stack, j + 1, ::light).let { if (it) stack[top++] = j + 1 }
+            if (y > 0) push(px, seen, stack, j - w, ::light).let { if (it) stack[top++] = j - w }
+            if (y < h - 1) push(px, seen, stack, j + w, ::light).let { if (it) stack[top++] = j + w }
+        }
+        // Soften the seam: pixels next to the new backing that are still light-ish fade halfway.
+        for (j in px.indices) {
+            if (seen[j] || Color.alpha(px[j]) < 200) continue
+            val x = j % w
+            val near = (x > 0 && seen[j - 1]) || (x < w - 1 && seen[j + 1]) || (j >= w && seen[j - w]) || (j + w < px.size && seen[j + w])
+            if (near && minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j])) > 150) {
+                px[j] = blend(px[j], BuiltinIcons.DARK_BOTTOM, 0.6f)
+            }
+        }
+        if (filled > 0) b.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    private inline fun push(px: IntArray, seen: BooleanArray, stack: IntArray, j: Int, light: (Int) -> Boolean): Boolean {
+        if (seen[j] || !light(px[j])) return false
+        seen[j] = true
+        return true
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun ch(x: Int, y: Int) = (x + (y - x) * t).toInt().coerceIn(0, 255)
+        return Color.argb(255, ch(Color.red(a), Color.red(b)), ch(Color.green(a), Color.green(b)), ch(Color.blue(a), Color.blue(b)))
     }
 
     /** True when the icon already covers its corners (a square picture), so it can be clipped as is. */
