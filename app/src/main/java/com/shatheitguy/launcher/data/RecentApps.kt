@@ -44,7 +44,7 @@ object RecentApps {
             events.getNextEvent(e)
             if (e.eventType == resumed) out += e.packageName to e.timeStamp
         }
-        return RecentOrder.of(out, homePackages(context) + context.packageName, max)
+        return RecentOrder.of(out, homePackages(context) + context.packageName, max, Snapshots.dismissed)
     }
 
     private fun homePackages(context: Context): Set<String> {

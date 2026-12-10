@@ -14,6 +14,12 @@ class RecentOrderTest {
         assertEquals(listOf("c", "b"), RecentOrder.of(ev, setOf("home"), 2))
     }
 
+    @Test fun closedAppsStayOutUntilUsedAgain() {
+        val ev = listOf("a" to 5L, "b" to 9L)
+        assertEquals(listOf("b"), RecentOrder.of(ev, emptySet(), 10, dismissed = mapOf("a" to 6L)))
+        assertEquals(listOf("a", "b"), RecentOrder.of(ev + ("a" to 10L), emptySet(), 10, dismissed = mapOf("a" to 6L)))
+    }
+
     @Test fun emptyWhenNoEvents() {
         assertEquals(emptyList<String>(), RecentOrder.of(emptyList(), emptySet(), 5))
     }

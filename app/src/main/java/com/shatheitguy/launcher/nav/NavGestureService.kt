@@ -6,6 +6,7 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,7 +21,9 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.shatheitguy.launcher.R
+import androidx.compose.ui.graphics.asImageBitmap
 import com.shatheitguy.launcher.data.RecentApps
+import com.shatheitguy.launcher.data.Snapshots
 import com.shatheitguy.launcher.ui.MainActivity
 import kotlin.math.abs
 
@@ -57,7 +60,9 @@ class NavGestureService : AccessibilityService() {
     private fun addStrip() {
         if (strip != null) return
         val wm = getSystemService(WindowManager::class.java)
-        val h = (26 * resources.displayMetrics.density).toInt()
+        // About the height of the system's own gesture area, so a thumb starting a little above
+        // the very edge still lands on it.
+        val h = (34 * resources.displayMetrics.density).toInt()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -80,14 +85,49 @@ class NavGestureService : AccessibilityService() {
      * Goes Home with Home's own close animation (the app shrinks away, Home settles in). The
      * system's animation for this expects the tablet's built-in launcher, so it's not used.
      */
-    private fun goHome() {
+    /**
+     * Keeps a picture of the app in front for its App Switcher card, then runs [then]. Gives up
+     * after a moment so a slow or refused screenshot never delays the gesture.
+     */
+    private fun captureFront(then: () -> Unit) {
+        val pkg = frontPackage
+        if (Build.VERSION.SDK_INT < 30 || pkg == null || pkg == packageName) { then(); return }
+        var done = false
+        val finish = { if (!done) { done = true; then() } }
+        strip?.postDelayed({ finish() }, 220)
+        runCatching {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    runCatching {
+                        val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        if (hw != null) {
+                            val w = hw.width / 3
+                            val h = hw.height / 3
+                            val small = Bitmap.createScaledBitmap(hw.copy(Bitmap.Config.ARGB_8888, false), w, h, true)
+                            hw.recycle()
+                            Snapshots.shots[pkg] = small.asImageBitmap()
+                        }
+                    }
+                    result.hardwareBuffer.close()
+                    finish()
+                }
+                override fun onFailure(errorCode: Int) = finish()
+            })
+        }.onFailure { finish() }
+    }
+
+    private fun goHome() = captureFront { goHomeNow() }
+
+    private fun goHomeNow() {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val anim = ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
         if (runCatching { startActivity(home, anim.toBundle()) }.isFailure) performGlobalAction(GLOBAL_ACTION_HOME)
     }
 
-    private fun openSwitcher() {
+    private fun openSwitcher() = captureFront { openSwitcherNow() }
+
+    private fun openSwitcherNow() {
         val anim = ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -98,7 +138,9 @@ class NavGestureService : AccessibilityService() {
     }
 
     /** Opens the app used before the one in front ([forward] = the swipe went left to right). */
-    private fun previousApp(forward: Boolean) {
+    private fun previousApp(forward: Boolean) = captureFront { previousAppNow(forward) }
+
+    private fun previousAppNow(forward: Boolean) {
         val front = frontPackage
         val recent = RecentApps.recentPackages(this, 4)
         val target = recent.firstOrNull { it != front } ?: return
@@ -121,9 +163,20 @@ class NavGestureService : AccessibilityService() {
         private var y0 = 0f
         private var armed = false
         private var fired = false
-        private var lastMove = 0L
-        private val hold = Runnable {
-            if (armed && !fired) { fired = true; performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT); openSwitcher() }
+        /** Recent finger positions (time, y), to tell a pause from a swipe: a real finger never stops dead. */
+        private val trail = ArrayDeque<Pair<Long, Float>>()
+        private val check = object : Runnable {
+            override fun run() {
+                if (!armed || fired) return
+                val now = SystemClock.uptimeMillis()
+                val window = trail.filter { now - it.first <= 180 }
+                val spread = if (window.isEmpty()) 0f else window.maxOf { it.second } - window.minOf { it.second }
+                if (window.size >= 2 && now - window.first().first >= 140 && spread < 14 * d) {
+                    fired = true
+                    performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT)
+                    openSwitcher()
+                } else postDelayed(this, 40)
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -141,29 +194,32 @@ class NavGestureService : AccessibilityService() {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; lastMove = SystemClock.uptimeMillis()
+                    x0 = e.rawX; y0 = e.rawY; armed = false; fired = false
+                    trail.clear()
+                    trail.addLast(SystemClock.uptimeMillis() to e.rawY)
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val now = SystemClock.uptimeMillis()
+                    trail.addLast(now to e.rawY)
+                    while (trail.size > 2 && now - trail.first().first > 400) trail.removeFirst()
                     val up = y0 - e.rawY
-                    if (!armed && up > 56 * d && up > abs(e.rawX - x0)) armed = true
-                    if (armed && !fired) {
-                        // Re-arm the hold timer while the finger keeps moving; a pause opens recents.
-                        removeCallbacks(hold)
-                        postDelayed(hold, 260)
+                    if (!armed && up > 48 * d && up > abs(e.rawX - x0)) {
+                        armed = true
+                        postDelayed(check, 40)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    removeCallbacks(hold)
+                    removeCallbacks(check)
                     val up = y0 - e.rawY
                     val side = e.rawX - x0
                     when {
                         fired -> Unit
-                        up > 56 * d && up > abs(side) -> goHome()
+                        up > 48 * d && up > abs(side) -> goHome()
                         abs(side) > 80 * d && abs(side) > abs(up) * 1.5f -> previousApp(forward = side > 0)
                     }
                     armed = false
                 }
-                MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); armed = false }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(check); armed = false }
             }
             return true
         }

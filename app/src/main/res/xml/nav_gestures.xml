@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home gestures only learn which app is in front and touches on their own bottom strip. -->
+<!-- Home gestures learn which app is in front, take touches on their own bottom strip, and keep
+     a snapshot of an app's last screen when you swipe away from it (for the App Switcher). -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="false"
+    android:canTakeScreenshot="true"
     android:description="@string/nav_gestures_description"
     android:notificationTimeout="50" />

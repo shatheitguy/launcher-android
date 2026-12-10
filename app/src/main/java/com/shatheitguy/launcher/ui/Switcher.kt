@@ -42,6 +42,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shatheitguy.launcher.data.AppInfo
 import com.shatheitguy.launcher.data.RecentApps
+import com.shatheitguy.launcher.data.Snapshots
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,7 +84,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.25f))
+            .background(Color.Black.copy(alpha = 0.38f))
             .clickable(remember { MutableInteractionSource() }, null) { ui.switcherOpen = false },
         contentAlignment = Alignment.Center,
     ) {
@@ -108,43 +115,105 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                 )
             }
             recent == null -> Unit
-            recent!!.isEmpty() -> BasicText("No recent apps yet", style = title)
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                BasicText("Recent apps", style = title)
-                Spacer(Modifier.height(20.dp))
-                val cardW = if (m.isTablet) 220.dp else 170.dp
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    items(recent!!, key = { it.key }) { app -> SwitcherCard(vm, ui, host, app, cardW) }
-                }
+            recent!!.isEmpty() -> BasicText("No recent apps", style = title)
+            else -> SwitcherCarousel(vm, ui, host, recent!!) { pkg ->
+                Snapshots.dismiss(pkg)
+                runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
+                recent = recent!!.filter { it.pkg != pkg }
+            }
+        }
+    }
+}
+
+/**
+ * iOS-style cards: a sideways carousel of big rounded cards showing each app's last screen, with
+ * its icon and name above. Tap a card to open the app; swipe it up to close it.
+ */
+@Composable
+private fun SwitcherCarousel(vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>, onClose: (String) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cardH = maxHeight * 0.60f
+        val cardW = cardH * (maxWidth / maxHeight)
+        LazyRow(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = (maxWidth - cardW) / 2),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(apps, key = { it.key }) { app ->
+                SwitcherCard(vm, ui, host, app, cardW, cardH, Modifier.animateItem()) { onClose(app.pkg) }
             }
         }
     }
 }
 
 @Composable
-private fun SwitcherCard(vm: LauncherViewModel, ui: UiState, host: LauncherHost, app: AppInfo, w: androidx.compose.ui.unit.Dp) {
-    val p = palette()
-    val shape = RoundedCornerShape(28.dp)
+private fun SwitcherCard(
+    vm: LauncherViewModel, ui: UiState, host: LauncherHost, app: AppInfo,
+    w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, modifier: Modifier, onClose: () -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val lift = remember { androidx.compose.animation.core.Animatable(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val hPx = with(density) { h.toPx() }
+    val shot = Snapshots.shots[app.pkg]
+    val shape = RoundedCornerShape(30.dp)
     Column(
-        Modifier
+        modifier
             .width(w)
-            .height(w * 1.35f)
-            .background(Color.Black.copy(alpha = if (p.dark) 0.30f else 0.10f), shape)
-            .glass(shape, p.glass, p.glassBorder)
-            .clickable { ui.switcherOpen = false; host.launch(app, null) }
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .graphicsLayer {
+                translationY = lift.value
+                alpha = 1f - (-lift.value / hPx).coerceIn(0f, 1f) * 0.8f
+            }
+            .pointerInput(app.key) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            if (lift.value < -hPx * 0.28f) {
+                                lift.animateTo(-hPx * 1.4f, androidx.compose.animation.core.tween(220))
+                                onClose()
+                            } else lift.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.75f))
+                        }
+                    },
+                    onDragCancel = { scope.launch { lift.animateTo(0f) } },
+                ) { change, dy ->
+                    change.consume()
+                    scope.launch { lift.snapTo((lift.value + dy).coerceAtMost(hPx * 0.06f)) }
+                }
+            },
     ) {
-        IconImage(vm.repo.icons[app.key], w * 0.42f)
-        Spacer(Modifier.height(16.dp))
-        BasicText(
-            app.label,
-            style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            IconImage(vm.repo.icons[app.key], 30.dp)
+            Spacer(Modifier.width(10.dp))
+            BasicText(
+                app.label,
+                style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier
+                .width(w)
+                .height(h)
+                .shadow(24.dp, shape, clip = false)
+                .clip(shape)
+                .background(Color(0xFF1C1C1E))
+                .clickable { ui.switcherOpen = false; host.launch(app, null) },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (shot != null) {
+                androidx.compose.foundation.Image(
+                    shot, contentDescription = app.label, modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconImage(vm.repo.icons[app.key], w * 0.30f)
+                    Spacer(Modifier.height(14.dp))
+                    BasicText(app.label, style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp, fontWeight = FontWeight.Medium))
+                }
+            }
+        }
     }
 }
