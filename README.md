@@ -19,7 +19,10 @@ wallpapers. Original code and artwork; app icons come from your installed apps.
 - Original iOS-style icons for generically named apps (Phone, Clock, Camera…); branded apps keep their own logos; third-party icon packs supported
 - Notification badges (after allowing notification access)
 - Light and dark icons (Automatic, Light or Dark): dark mode puts every icon on the same dark tile
-- Recent apps as big cards with a picture of each app's last screen; swipe a card up to close it, or Clear all
+- Recent apps as big cards with a picture of each app's last screen; flick a card up to close it
+- Edit mode's + menu: Add Widget, Customize, Edit Wallpaper, Edit Pages (reorder or remove pages) and Settings
+- iOS-style Settings: Show App Names, Show Search Button, Lock Home Screen Layout and more
+- Software Update: checks Home's GitHub releases, downloads the update and hands it to Android's installer
 - Its own navigation, so it can replace the system launcher completely: swipe up for Home, swipe up and hold for Recent apps, swipe sideways for the previous app; in 3-button mode Home draws Back, Home and Recents (press Home twice for Recent apps too). Turn on **Home gestures** in Accessibility
 - Clone profile ("Dual apps"): only chat apps such as WhatsApp, Messenger and Telegram show their second copy
 - Survives rotation and process death: the layout is saved to disk on every change
