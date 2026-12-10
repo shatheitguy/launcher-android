@@ -51,6 +51,12 @@ object Squircle {
 class IconFactory(private val context: Context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
+    /**
+     * In dark mode an adaptive icon's background is darkened and its foreground (the logo) kept;
+     * a shaped legacy icon sits on a dark tile instead of a white one.
+     */
+    @Volatile var dark = false
+
     fun create(icon: Drawable?, sizePx: Int, user: UserHandle? = null): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -75,6 +81,7 @@ class IconFactory(private val context: Context) {
         val l = -inset
         val r = size + inset
         icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
+        if (dark) canvas.drawColor(0xD6141416.toInt())
         icon.foreground?.let { it.setBounds(l, l, r, r); it.draw(canvas) }
     }
 
@@ -85,7 +92,7 @@ class IconFactory(private val context: Context) {
             canvas.drawBitmap(raw, 0f, 0f, paint)
         } else {
             // A shaped legacy icon sits on a white tile, slightly smaller.
-            canvas.drawColor(Color.WHITE)
+            canvas.drawColor(if (dark) BuiltinIcons.DARK_TOP else Color.WHITE)
             val pad = size * 0.14f
             canvas.save()
             canvas.translate(pad, pad)

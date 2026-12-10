@@ -18,20 +18,32 @@ import kotlin.math.sin
 /**
  * Home's own icon set for common system apps: bright gradient tiles with simple white glyphs.
  * Every shape here is drawn from scratch; none is traced from another platform's artwork.
+ *
+ * Dark icons sit on a near-black tile, with the symbol taking the light tile's colours.
  */
 object BuiltinIcons {
 
-    fun render(role: IconRole, sizePx: Int): Bitmap {
+    /** Tile colours of dark icons, top to bottom. */
+    const val DARK_TOP = 0xFF2C2C30.toInt()
+    const val DARK_BOTTOM = 0xFF141416.toInt()
+
+    /** Roles whose symbol keeps its own colours on a dark tile (white faces, coloured details). */
+    private val keepsInk = setOf(IconRole.CLOCK, IconRole.CALCULATOR, IconRole.CALENDAR, IconRole.NOTES, IconRole.BROWSER, IconRole.WEATHER)
+
+    fun render(role: IconRole, sizePx: Int, dark: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val s = sizePx.toFloat()
         c.clipPath(Squircle.androidPath(s))
         val (top, bottom) = background(role)
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, 0f, s, top, bottom, Shader.TileMode.CLAMP)
+            shader = if (dark) LinearGradient(0f, 0f, 0f, s, DARK_TOP, DARK_BOTTOM, Shader.TileMode.CLAMP)
+            else LinearGradient(0f, 0f, 0f, s, top, bottom, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, s, s, bg)
-        Glyphs(c, s).draw(role)
+        val tinted = dark && role !in keepsInk
+        val inkShader = if (tinted) LinearGradient(0f, 0.15f * s, 0f, 0.85f * s, top, bottom, Shader.TileMode.CLAMP) else null
+        Glyphs(c, s, dark, inkShader).draw(role)
         return bmp
     }
 
@@ -54,8 +66,12 @@ object BuiltinIcons {
         IconRole.MUSIC -> 0xFFFF6E86.toInt() to 0xFFF0284A.toInt()
     }
 
-    private class Glyphs(val c: Canvas, val s: Float) {
-        val white = fill(Color.WHITE)
+    private class Glyphs(val c: Canvas, val s: Float, val dark: Boolean, val inkShader: Shader?) {
+        /** The symbol's main colour: white on a coloured tile, the tile's colours on a dark one. */
+        val white = fill(Color.WHITE).apply { shader = inkShader }
+        val pureWhite = fill(Color.WHITE)
+        val tile = fill(DARK_BOTTOM)
+        fun inkStroke(w: Float) = stroke(Color.WHITE, w).apply { shader = inkShader }
         fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
         fun stroke(color: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color; style = Paint.Style.STROKE; strokeWidth = w * s; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -91,7 +107,7 @@ object BuiltinIcons {
                 moveTo(0.30f * s, 0.40f * s)
                 cubicTo(0.30f * s, 0.62f * s, 0.70f * s, 0.62f * s, 0.70f * s, 0.40f * s)
             }
-            c.drawPath(p, stroke(Color.WHITE, 0.11f))
+            c.drawPath(p, inkStroke(0.11f))
             round(0.22f, 0.30f, 0.38f, 0.44f, 0.05f, white)
             round(0.62f, 0.30f, 0.78f, 0.44f, 0.05f, white)
             c.restore()
@@ -110,11 +126,11 @@ object BuiltinIcons {
         }
 
         private fun camera() {
-            val dark = fill(0xFF2A2C31.toInt())
-            round(0.16f, 0.32f, 0.84f, 0.76f, 0.08f, dark)
-            round(0.36f, 0.24f, 0.56f, 0.36f, 0.04f, dark)
-            circle(0.50f, 0.54f, 0.16f, fill(0xFFE9EBEE.toInt()))
-            circle(0.50f, 0.54f, 0.115f, dark)
+            val body = if (dark) white else fill(0xFF2A2C31.toInt())
+            round(0.16f, 0.32f, 0.84f, 0.76f, 0.08f, body)
+            round(0.36f, 0.24f, 0.56f, 0.36f, 0.04f, body)
+            circle(0.50f, 0.54f, 0.16f, if (dark) tile else fill(0xFFE9EBEE.toInt()))
+            circle(0.50f, 0.54f, 0.115f, body)
             circle(0.50f, 0.54f, 0.06f, fill(0xFF4E6A8E.toInt()))
             circle(0.74f, 0.40f, 0.025f, fill(0xFFFFC94A.toInt()))
         }
@@ -137,9 +153,10 @@ object BuiltinIcons {
                 path.lineTo(x2, y2)
             }
             path.close()
-            c.drawPath(path, fill(0xFFF2F3F5.toInt()))
-            circle(0.5f, 0.5f, 0.17f, fill(0xFF7D828B.toInt()))
-            circle(0.5f, 0.5f, 0.08f, fill(0xFFF2F3F5.toInt()))
+            val metal = if (dark) white else fill(0xFFF2F3F5.toInt())
+            c.drawPath(path, metal)
+            circle(0.5f, 0.5f, 0.17f, if (dark) tile else fill(0xFF7D828B.toInt()))
+            circle(0.5f, 0.5f, 0.08f, metal)
         }
 
         private fun clock() {
@@ -170,15 +187,15 @@ object BuiltinIcons {
         /** Today's weekday on a red band and the date below, redrawn whenever icons refresh. */
         private fun calendar() {
             val now = Calendar.getInstance()
-            c.drawRect(0f, 0f, s, 0.30f * s, fill(0xFFFF3B30.toInt()))
+            if (!dark) c.drawRect(0f, 0f, s, 0.30f * s, fill(0xFFFF3B30.toInt()))
             val day = now.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.SHORT, Locale.getDefault())?.uppercase() ?: ""
             val t1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE; textSize = 0.15f * s; textAlign = Paint.Align.CENTER
+                color = if (dark) 0xFFFF453A.toInt() else Color.WHITE; textSize = 0.15f * s; textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             c.drawText(day, 0.5f * s, 0.215f * s, t1)
             val t2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF1C1C1E.toInt(); textSize = 0.48f * s; textAlign = Paint.Align.CENTER
+                color = if (dark) Color.WHITE else 0xFF1C1C1E.toInt(); textSize = 0.48f * s; textAlign = Paint.Align.CENTER
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             }
             c.drawText(now.get(Calendar.DAY_OF_MONTH).toString(), 0.5f * s, 0.80f * s, t2)
@@ -205,7 +222,7 @@ object BuiltinIcons {
                 lineTo(0.50f * s, 0.54f * s)
                 lineTo(0.81f * s, 0.32f * s)
             }
-            c.drawPath(flap, stroke(0xFF2A7EF4.toInt(), 0.035f))
+            c.drawPath(flap, stroke(if (dark) DARK_BOTTOM else 0xFF2A7EF4.toInt(), 0.035f))
         }
 
         /** A winding white road with a red location pin. */
@@ -214,7 +231,7 @@ object BuiltinIcons {
                 moveTo(-0.05f * s, 0.85f * s)
                 cubicTo(0.30f * s, 0.60f * s, 0.55f * s, 0.95f * s, 1.05f * s, 0.45f * s)
             }
-            c.drawPath(road, stroke(Color.WHITE, 0.10f))
+            c.drawPath(road, inkStroke(0.10f))
             c.drawPath(road, stroke(0xFFFFD84A.toInt(), 0.015f))
             val pin = Path().apply {
                 moveTo(0.50f * s, 0.66f * s)
@@ -225,7 +242,7 @@ object BuiltinIcons {
                 close()
             }
             c.drawPath(pin, fill(0xFFFF4B3E.toInt()))
-            circle(0.50f, 0.34f, 0.065f, white)
+            circle(0.50f, 0.34f, 0.065f, pureWhite)
         }
 
         private fun weather() {
@@ -268,13 +285,13 @@ object BuiltinIcons {
         }
 
         private fun files() {
-            round(0.16f, 0.28f, 0.48f, 0.42f, 0.04f, fill(0xFFDCEEFF.toInt()))
+            round(0.16f, 0.28f, 0.48f, 0.42f, 0.04f, fill(if (dark) 0xFF2F5F9E.toInt() else 0xFFDCEEFF.toInt()))
             round(0.16f, 0.34f, 0.84f, 0.74f, 0.05f, white)
         }
 
         private fun notes() {
             c.drawRect(0f, 0f, s, 0.26f * s, fill(0xFFFFCC33.toInt()))
-            val line = stroke(0xFFD3D0C8.toInt(), 0.012f)
+            val line = stroke(if (dark) 0xFF4A4A4E.toInt() else 0xFFD3D0C8.toInt(), 0.012f)
             for (y in listOf(0.42f, 0.54f, 0.66f, 0.78f)) c.drawLine(0.16f * s, y * s, 0.84f * s, y * s, line)
         }
 

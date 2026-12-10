@@ -17,6 +17,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -85,7 +87,10 @@ class MainActivity : ComponentActivity(), LauncherHost {
         }
 
         setContent {
-            CompositionLocalProvider(LocalPalette provides if (isSystemInDarkTheme()) DarkPalette else LightPalette) {
+            val systemDark = isSystemInDarkTheme()
+            val iconLook by vm.prefs.iconLook.collectAsState()
+            LaunchedEffect(iconLook, systemDark) { vm.repo.setIconsDark(iconsDarkFor(iconLook, systemDark)) }
+            CompositionLocalProvider(LocalPalette provides if (systemDark) DarkPalette else LightPalette) {
                 LauncherRoot(vm, ui, this)
             }
         }

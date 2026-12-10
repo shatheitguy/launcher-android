@@ -79,6 +79,17 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
         }
     }
 
+    @Volatile private var iconsDark = false
+
+    /** Switches every icon between its light and dark look, then redraws them. */
+    fun setIconsDark(dark: Boolean) {
+        if (dark == iconsDark) return
+        iconsDark = dark
+        iconFactory.dark = dark
+        iconJob?.cancel()
+        iconJob = scope.launch { renderAll(_apps.value) }
+    }
+
     private fun loadIconPack() {
         val src = iconSource
         iconPack = if (src == ICONS_BUILTIN || src == ICONS_SYSTEM) null else IconPack.load(context, src)
@@ -199,7 +210,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
             .addCategory(Intent.CATEGORY_LAUNCHER), app.user)
         when (iconSource) {
             ICONS_BUILTIN -> RoleMatcher.roleFor(app.label)?.let { role ->
-                return iconFactory.badgeIfNeeded(BuiltinIcons.render(role, iconPx), app.user).asImageBitmap()
+                return iconFactory.badgeIfNeeded(BuiltinIcons.render(role, iconPx, iconsDark), app.user).asImageBitmap()
             }
             ICONS_SYSTEM -> Unit
             else -> iconPack?.drawableFor(app.component)?.let { d ->

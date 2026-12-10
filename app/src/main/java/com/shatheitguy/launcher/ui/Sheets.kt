@@ -54,6 +54,9 @@ import com.shatheitguy.launcher.BuildConfig
 import com.shatheitguy.launcher.core.WidgetSize
 import com.shatheitguy.launcher.data.Badges
 import com.shatheitguy.launcher.data.ICONS_BUILTIN
+import com.shatheitguy.launcher.data.ICON_LOOK_AUTO
+import com.shatheitguy.launcher.data.ICON_LOOK_DARK
+import com.shatheitguy.launcher.data.ICON_LOOK_LIGHT
 import com.shatheitguy.launcher.data.ICONS_SYSTEM
 import com.shatheitguy.launcher.data.IconPack
 import com.shatheitguy.launcher.data.SwipeDownAction
@@ -263,6 +266,19 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                         Divider()
                         Choice(label, source == pkg) { vm.setIconSource(pkg) }
                     }
+                }
+            }
+            item {
+                val look by vm.prefs.iconLook.collectAsStateCompat()
+                Group(
+                    "Icon appearance",
+                    footer = "Dark puts icons on a dark tile and keeps each app's logo. Automatic switches with your device's dark theme.",
+                ) {
+                    Choice("Automatic", look == ICON_LOOK_AUTO) { vm.setIconLook(ICON_LOOK_AUTO) }
+                    Divider()
+                    Choice("Light", look == ICON_LOOK_LIGHT) { vm.setIconLook(ICON_LOOK_LIGHT) }
+                    Divider()
+                    Choice("Dark", look == ICON_LOOK_DARK) { vm.setIconLook(ICON_LOOK_DARK) }
                 }
             }
             item {

@@ -40,7 +40,12 @@ import com.shatheitguy.launcher.core.BuiltinWidgets
  */
 class LauncherViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     val prefs = Prefs(app)
-    val repo = AppRepository(app, viewModelScope, prefs.iconSource.value)
+    val repo = AppRepository(app, viewModelScope, prefs.iconSource.value).also {
+        // Start with the right look so the first icons drawn aren't redrawn a moment later.
+        val systemDark = (app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        it.setIconsDark(iconsDarkFor(prefs.iconLook.value, systemDark))
+    }
     val widgets = Widgets(app)
     val weather = com.shatheitguy.launcher.data.WeatherSource(app)
     private val store = LayoutStore(app, viewModelScope)
@@ -201,6 +206,8 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
 
     fun recordLaunch(key: AppKey) = prefs.recordLaunch(key)
 
+    fun setIconLook(look: String) = prefs.setIconLook(look)
+
     fun setIconSource(source: String) {
         prefs.setIconSource(source)
         repo.setIconSource(source)
@@ -224,4 +231,11 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         store.flush()
         repo.stop()
     }
+}
+
+/** Whether icons draw dark for an icon-look preference, given the system theme. */
+fun iconsDarkFor(look: String, systemDark: Boolean): Boolean = when (look) {
+    com.shatheitguy.launcher.data.ICON_LOOK_DARK -> true
+    com.shatheitguy.launcher.data.ICON_LOOK_LIGHT -> false
+    else -> systemDark
 }
