@@ -33,7 +33,10 @@ import kotlin.math.abs
  * Back stays with Android's edge swipes. Draws an iOS-style handle inside apps.
  */
 class NavGestureService : AccessibilityService() {
-    private var strip: StripView? = null
+    /** The bottom overlay: the gesture strip, or Home's own button bar in 3-button mode. */
+    private var strip: View? = null
+    private var stripIsBar = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var frontPackage: String? = null
 
     /** Follows Android's System navigation choice: the strip only exists in gesture mode. */
@@ -50,8 +53,14 @@ class NavGestureService : AccessibilityService() {
     private fun gestureMode(): Boolean =
         runCatching { Settings.Secure.getInt(contentResolver, "navigation_mode") }.getOrDefault(2) == 2
 
+    /**
+     * On tablets Android hands the 3 navigation buttons to the system launcher's taskbar, so with
+     * that launcher gone nothing draws them. Home draws its own bar in 3-button mode.
+     */
     private fun applyNavMode() {
-        if (gestureMode()) addStrip() else removeStrip()
+        val bar = !gestureMode()
+        if (strip != null && stripIsBar != bar) removeStrip()
+        addStrip(bar)
     }
 
     private fun removeStrip() {
@@ -64,7 +73,7 @@ class NavGestureService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
         frontPackage = pkg
-        strip?.showHandle = pkg != packageName
+        (strip as? StripView)?.showHandle = pkg != packageName
     }
 
     override fun onInterrupt() = Unit
@@ -76,12 +85,12 @@ class NavGestureService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun addStrip() {
+    private fun addStrip(bar: Boolean) {
         if (strip != null) return
         val wm = getSystemService(WindowManager::class.java)
-        // About the height of the system's own gesture area, so a thumb starting a little above
-        // the very edge still lands on it.
-        val h = (34 * resources.displayMetrics.density).toInt()
+        // Gestures: about the height of the system's own gesture area, so a thumb starting a little
+        // above the very edge still lands on it. Buttons: the usual navigation bar height.
+        val h = ((if (bar) 48 else 34) * resources.displayMetrics.density).toInt()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -95,9 +104,10 @@ class NavGestureService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "Home gestures"
         }
-        val v = StripView(this)
+        val v: View = if (bar) ButtonBarView(this) else StripView(this).also { it.showHandle = frontPackage != packageName }
         wm.addView(v, lp)
         strip = v
+        stripIsBar = bar
     }
 
     /**
@@ -156,7 +166,7 @@ class NavGestureService : AccessibilityService() {
         var ran = false
         val once = { if (!ran) { ran = true; then() } }
         afterCapture += once
-        strip?.postDelayed({ afterCapture.remove(once); once() }, 90)
+        main.postDelayed({ afterCapture.remove(once); once() }, 90)
     }
 
     private fun goHome() = captureFront { goHomeNow() }
@@ -265,6 +275,68 @@ class NavGestureService : AccessibilityService() {
                     armed = false
                 }
                 MotionEvent.ACTION_CANCEL -> { removeCallbacks(check); armed = false }
+            }
+            return true
+        }
+    }
+
+    /** Back, Home and Recents, drawn by Home for 3-button navigation. */
+    @SuppressLint("ViewConstructor")
+    private inner class ButtonBarView(context: Context) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.2f * d; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+            color = Color.argb(235, 255, 255, 255)
+        }
+        private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(50, 255, 255, 255) }
+        private val back = Paint().apply { color = Color.argb(110, 0, 0, 0) }
+        private var pressed = -1
+        private val gap get() = 96 * d
+
+        private fun centerX(i: Int) = width / 2f + (i - 1) * gap
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), back)
+            val cy = height / 2f
+            val s = 9 * d
+            if (pressed >= 0) canvas.drawCircle(centerX(pressed), cy, 21 * d, press)
+            // Back: a triangle pointing left.
+            val bx = centerX(0)
+            val tri = android.graphics.Path().apply {
+                moveTo(bx + s * 0.75f, cy - s); lineTo(bx - s * 0.85f, cy); lineTo(bx + s * 0.75f, cy + s); close()
+            }
+            canvas.drawPath(tri, ink)
+            // Home: a circle.
+            canvas.drawCircle(centerX(1), cy, s, ink)
+            // Recents: a rounded square.
+            val rx = centerX(2)
+            canvas.drawRoundRect(RectF(rx - s * 0.85f, cy - s * 0.85f, rx + s * 0.85f, cy + s * 0.85f), 2.5f * d, 2.5f * d, ink)
+        }
+
+        private fun hit(x: Float): Int {
+            val i = ((x - width / 2f) / gap + 1).let { kotlin.math.round(it).toInt() }
+            return if (i in 0..2 && abs(x - centerX(i)) < gap / 2) i else -1
+        }
+
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pressed = hit(e.x); invalidate()
+                    if (pressed >= 0) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (pressed == 2) startCapture()
+                }
+                MotionEvent.ACTION_UP -> {
+                    val i = pressed
+                    pressed = -1; invalidate()
+                    if (i >= 0 && hit(e.x) == i) when (i) {
+                        0 -> performGlobalAction(GLOBAL_ACTION_BACK)
+                        1 -> goHome()
+                        2 -> openSwitcher()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> { pressed = -1; invalidate() }
             }
             return true
         }
