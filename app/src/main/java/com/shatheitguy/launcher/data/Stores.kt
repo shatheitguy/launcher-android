@@ -119,6 +119,12 @@ class Prefs(context: Context) {
     val autoUpdate: StateFlow<Boolean> = _autoUpdate
     fun setAutoUpdate(v: Boolean) = put("auto_update", v, _autoUpdate)
 
+    /** Glass look, like iOS's Clear/Tinted: 0 frosted … 1 clear, and 0 clear … 1 dark tint. */
+    val glassClarity = MutableStateFlow(sp.getFloat("glass_clarity", 0.5f))
+    val glassTint = MutableStateFlow(sp.getFloat("glass_tint", 0f))
+    fun setGlassClarity(v: Float) { sp.edit().putFloat("glass_clarity", v).apply(); glassClarity.value = v }
+    fun setGlassTint(v: Float) { sp.edit().putFloat("glass_tint", v).apply(); glassTint.value = v }
+
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) { sp.edit().putLong("last_update_check", v).apply() }

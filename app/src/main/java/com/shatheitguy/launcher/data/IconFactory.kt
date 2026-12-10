@@ -69,7 +69,9 @@ class IconFactory(private val context: Context) {
             else -> drawLegacy(canvas, icon, sizePx)
         }
         canvas.restore()
-        if (dark && icon != null) darkenWhiteBacking(bmp)
+        // Dark icons work on the finished picture, so adaptive, legacy and icon-pack icons all
+        // get the same treatment: the backing turns dark and the logo takes the brand colour.
+        if (dark && icon != null) darkSwap(bmp)
         if (user != null && user != Process.myUserHandle()) {
             return badge(bmp, user)
         }
@@ -81,30 +83,148 @@ class IconFactory(private val context: Context) {
         val inset = size / 4
         val l = -inset
         val r = size + inset
-        val plain = dark && (icon.background == null || hasLogo(icon.foreground, size))
-        if (plain) {
-            // Like iOS, every background becomes the same dark tile and the logo stays on top.
-            canvas.drawPaint(Paint().apply {
-                shader = android.graphics.LinearGradient(0f, 0f, 0f, size.toFloat(), BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, android.graphics.Shader.TileMode.CLAMP)
-            })
+        val fg = icon.foreground?.let { d ->
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { b -> d.setBounds(l, l, r, r); d.draw(Canvas(b)) }
+        }
+        val disc = fg?.let { roundLogo(it) }
+        if (disc != null) {
+            // A round logo on a white tile (Facebook's style on Android): fill the tile with the
+            // logo's colour and enlarge the logo so it reads like a full-colour iOS icon.
+            canvas.drawColor(disc.first)
+            val k = (size * 0.74f / disc.second).coerceIn(1f, 2.2f)
+            canvas.save()
+            canvas.scale(k, k, size / 2f, size / 2f)
+            canvas.drawBitmap(fg, 0f, 0f, paint)
+            canvas.restore()
         } else {
             icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
-            // The logo lives in the background layer itself: darken it rather than replace it.
-            if (dark) canvas.drawColor(0xD6141416.toInt())
+            fg?.let { canvas.drawBitmap(it, 0f, 0f, paint) }
         }
-        icon.foreground?.let { it.setBounds(l, l, r, r); it.draw(canvas) }
+        fg?.recycle()
     }
 
-    /** True when the foreground layer holds the logo (enough of it is opaque), not an empty layer. */
-    private fun hasLogo(fg: Drawable?, size: Int): Boolean {
-        if (fg == null) return false
-        val n = 24
-        val probe = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-        val inset = size / 4
-        Canvas(probe).apply { scale(n.toFloat() / size, n.toFloat() / size); fg.setBounds(-inset, -inset, size + inset, size + inset); fg.draw(this) }
-        val px = IntArray(n * n).also { probe.getPixels(it, 0, n, 0, 0, n, n) }
-        probe.recycle()
-        return px.count { Color.alpha(it) > 128 } >= n * n / 25
+    /**
+     * A foreground that is one solid-coloured disc (with the logo cut into it) and nothing around
+     * it. Returns the disc's colour and radius in pixels, or null.
+     */
+    private fun roundLogo(fg: Bitmap): Pair<Int, Float>? {
+        val n = fg.width
+        val c = n / 2f
+        fun ring(rad: Float): List<Int> = (0 until 72).map { a ->
+            val t = a * Math.PI * 2 / 72
+            val x = (c + rad * cos(t)).toInt().coerceIn(0, n - 1)
+            val y = (c + rad * sin(t)).toInt().coerceIn(0, n - 1)
+            fg.getPixel(x, y)
+        }
+        var best: Pair<Int, Float>? = null
+        var rad = n * 0.47f
+        while (rad >= n * 0.26f) {
+            val px = ring(rad)
+            val opaque = px.filter { Color.alpha(it) > 230 }
+            if (opaque.size >= 66) {
+                val col = median(opaque)
+                val same = opaque.count { dist(it, col) < 40 }
+                if (same >= 64 && saturation(col) > 0.35f) {
+                    // Just outside must be empty, or it's a full-bleed foreground, not a disc.
+                    val out = ring((rad + n * 0.035f).coerceAtMost(n * 0.495f))
+                    if (out.count { Color.alpha(it) < 40 } >= 60) best = col to rad
+                    break
+                }
+            }
+            rad -= n * 0.01f
+        }
+        return best
+    }
+
+    /**
+     * Dark mode, like iOS: the backing (the uniform area reaching the tile's edge) becomes the dark
+     * tile; when the backing was a colour, white parts of the logo take that colour instead.
+     */
+    private fun darkSwap(b: Bitmap) {
+        val w = b.width
+        val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val m = (w * 0.06f).toInt().coerceAtLeast(1)
+        val seeds = ArrayList<Int>()
+        for (i in m until w - m step 2) {
+            seeds += m * w + i; seeds += (h - 1 - m) * w + i; seeds += i * w + m; seeds += i * w + (w - 1 - m)
+        }
+        val ringPx = seeds.map { px[it] }.filter { Color.alpha(it) > 200 }
+        if (ringPx.size < seeds.size / 2) return
+        val base = median(ringPx)
+        if (ringPx.count { dist(it, base) < 60 } < ringPx.size * 0.7f) return // a picture, not a backing
+        if (luma(base) < 70) return // already dark
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var top = 0
+        for (j in seeds) if (!seen[j] && Color.alpha(px[j]) > 8 && dist(px[j], base) < 60) { seen[j] = true; stack[top++] = j }
+        var filled = 0
+        var sr = 0L; var sg = 0L; var sb = 0L
+        while (top > 0) {
+            val j = stack[--top]
+            filled++
+            sr += Color.red(px[j]); sg += Color.green(px[j]); sb += Color.blue(px[j])
+            val x = j % w
+            val y = j / w
+            fun go(q: Int) {
+                if (seen[q] || Color.alpha(px[q]) < 8) return
+                // Follow smooth shading (gradients), stop at the logo's edge.
+                if (dist(px[q], px[j]) < 22 && dist(px[q], base) < 110) { seen[q] = true; stack[top++] = q }
+            }
+            if (x > 0) go(j - 1)
+            if (x < w - 1) go(j + 1)
+            if (y > 0) go(j - w)
+            if (y < h - 1) go(j + w)
+        }
+        if (filled < w * h / 5) return
+        val brand = Color.rgb((sr / filled).toInt(), (sg / filled).toInt(), (sb / filled).toInt())
+        val tintLogo = saturation(brand) > 0.3f && luma(brand) < 225
+        for (j in px.indices) {
+            val a = px[j] ushr 24
+            if (a < 8) continue
+            val y = j / w
+            if (seen[j]) {
+                px[j] = (blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, y.toFloat() / h) and 0x00FFFFFF) or (a shl 24)
+                continue
+            }
+            val x = j % w
+            val near = (x > 0 && seen[j - 1]) || (x < w - 1 && seen[j + 1]) || (j >= w && seen[j - w]) || (j + w < px.size && seen[j + w])
+            val bg = blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, y.toFloat() / h)
+            if (tintLogo) {
+                // How white the pixel is decides how much brand colour it takes; anti-aliased
+                // edges (part backing colour) blend toward the dark tile.
+                val lo = minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
+                val whiteness = ((lo - 120) / 120f).coerceIn(0f, 1f)
+                val fromBase = (1f - dist(px[j], base) / 160f).coerceIn(0f, 1f)
+                var c = blend(px[j], brand, whiteness)
+                c = blend(c, bg, fromBase)
+                px[j] = (c and 0x00FFFFFF) or (a shl 24)
+            } else if (near) {
+                // Soften the seam between the logo and the new dark backing.
+                val t = (1f - dist(px[j], base) / 160f).coerceIn(0f, 0.9f)
+                px[j] = (blend(px[j], bg, t) and 0x00FFFFFF) or (a shl 24)
+            }
+        }
+        b.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    private fun dist(a: Int, b: Int): Float {
+        val dr = Color.red(a) - Color.red(b); val dg = Color.green(a) - Color.green(b); val db = Color.blue(a) - Color.blue(b)
+        return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
+    }
+
+    private fun luma(c: Int) = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+
+    private fun saturation(c: Int): Float {
+        val hi = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+        val lo = minOf(Color.red(c), Color.green(c), Color.blue(c))
+        return if (hi == 0) 0f else (hi - lo) / hi.toFloat()
+    }
+
+    private fun median(cols: List<Int>): Int {
+        fun mid(f: (Int) -> Int) = cols.map(f).sorted()[cols.size / 2]
+        return Color.rgb(mid(Color::red), mid(Color::green), mid(Color::blue))
     }
 
     private fun drawLegacy(canvas: Canvas, icon: Drawable, size: Int) {
@@ -124,70 +244,6 @@ class IconFactory(private val context: Context) {
             canvas.restore()
         }
         raw.recycle()
-    }
-
-    /**
-     * Some icons (Play Store among them) carry their white backing inside the logo layer, or are
-     * one flat picture. Any near-white area that reaches the tile's edge is the backing: it turns
-     * dark, while white inside the logo stays white.
-     */
-    private fun darkenWhiteBacking(b: Bitmap) {
-        val w = b.width
-        val h = b.height
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, 0, 0, w, h)
-        fun light(c: Int): Boolean {
-            if (Color.alpha(c) < 8) return false
-            val r = Color.red(c); val g = Color.green(c); val bl = Color.blue(c)
-            return minOf(r, g, bl) > 205 && maxOf(r, g, bl) - minOf(r, g, bl) < 30
-        }
-        val seen = BooleanArray(w * h)
-        val stack = IntArray(w * h)
-        var top = 0
-        // Seeds: a ring just inside the tile's edge (the squircle's corners are transparent).
-        val m = (w * 0.05f).toInt().coerceAtLeast(1)
-        for (i in m until w - m) {
-            for (j in intArrayOf(m * w + i, (h - 1 - m) * w + i, i * w + m, i * w + (w - 1 - m))) {
-                if (!seen[j] && light(px[j])) { seen[j] = true; stack[top++] = j }
-            }
-        }
-        if (top == 0) return
-        var filled = 0
-        while (top > 0) {
-            val j = stack[--top]
-            filled++
-            val x = j % w
-            val y = j / w
-            val t = y.toFloat() / h
-            px[j] = (blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, t) and 0x00FFFFFF) or (px[j] and 0xFF000000.toInt())
-            if (x > 0) push(px, seen, stack, j - 1, ::light).let { if (it) stack[top++] = j - 1 }
-            if (x < w - 1) push(px, seen, stack, j + 1, ::light).let { if (it) stack[top++] = j + 1 }
-            if (y > 0) push(px, seen, stack, j - w, ::light).let { if (it) stack[top++] = j - w }
-            if (y < h - 1) push(px, seen, stack, j + w, ::light).let { if (it) stack[top++] = j + w }
-        }
-        // Soften the seam: pixels next to the new backing that are still light-ish fade halfway.
-        for (j in px.indices) {
-            if (seen[j] || Color.alpha(px[j]) < 8) continue
-            val x = j % w
-            val near = (x > 0 && seen[j - 1]) || (x < w - 1 && seen[j + 1]) || (j >= w && seen[j - w]) || (j + w < px.size && seen[j + w])
-            val y = j / w
-            val edge = x < m * 2 || x >= w - m * 2 || y < m * 2 || y >= h - m * 2
-            val lo = minOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
-            val hi = maxOf(Color.red(px[j]), Color.green(px[j]), Color.blue(px[j]))
-            // Greyish pixels touching the new backing fade into it: fully near the tile's edge,
-            // in proportion to how light they are beside the logo.
-            if (near && hi - lo < 40 && lo > 60) {
-                val t = if (edge) 1f else ((lo - 60) / 145f).coerceIn(0f, 0.85f)
-                px[j] = (blend(px[j], BuiltinIcons.DARK_BOTTOM, t) and 0x00FFFFFF) or (px[j] and 0xFF000000.toInt())
-            }
-        }
-        if (filled > 0) b.setPixels(px, 0, w, 0, 0, w, h)
-    }
-
-    private inline fun push(px: IntArray, seen: BooleanArray, stack: IntArray, j: Int, light: (Int) -> Boolean): Boolean {
-        if (seen[j] || !light(px[j])) return false
-        seen[j] = true
-        return true
     }
 
     private fun blend(a: Int, b: Int, t: Float): Int {

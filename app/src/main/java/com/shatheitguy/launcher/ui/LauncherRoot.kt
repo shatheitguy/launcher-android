@@ -205,7 +205,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                 dockSlotW = m.dockSlotW.toPx(),
                 dockCapacity = spec.dockCapacity,
                 screenW = m.screenW.toPx(),
-                edgePx = 26.dp.toPx(),
+                edgePx = 36.dp.toPx(),
             )
         }
 
@@ -219,10 +219,14 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         LaunchedEffect(ui.pageRequest) {
             val r = ui.pageRequest ?: return@LaunchedEffect
             val target = r.page.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
-            if (r.animate) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
+            if (r.animate) pagerState.animateScrollToPage(target, animationSpec = androidx.compose.animation.core.tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            else pagerState.scrollToPage(target)
         }
         LaunchedEffect(pagerState) {
             snapshotFlow { pagerState.currentPage }.collect { ui.currentPage = it; vm.savedPage = it }
+        }
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.isScrollInProgress }.collect { ui.pageScrolling = it }
         }
         WallpaperParallax(pagerState, homePages)
         val activeDrag = ui.drag

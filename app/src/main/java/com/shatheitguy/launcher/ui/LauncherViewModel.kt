@@ -102,13 +102,9 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         val keys = apps.map { it.key }
         val current = layout ?: store.load()
         val next = when {
-            current == null -> groupedLayout(s, defaultDock(), BuiltinWidgets.starter())
-            // One-time move to the iOS-style arrangement for layouts made before it existed.
-            !prefs.groupedByCategory -> groupedLayout(
-                s,
-                current.dock.filterIsInstance<com.shatheitguy.launcher.core.AppItem>().map { it.key }.ifEmpty { defaultDock() },
-                current.allItems().filterIsInstance<WidgetItem>().toList(),
-            )
+            // A fresh Home Screen keeps apps as plain icons; folders are the user's to make (or
+            // Settings → Group Apps into Folders).
+            current == null -> plainLayout(s, defaultDock(), BuiltinWidgets.starter())
             else -> LayoutOps.reconcile(current, keys, prefs.addNewToHome.value, s.grid, s.dockCapacity)
         }
         prefs.groupedByCategory = true
@@ -124,6 +120,15 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
     private fun defaultDock(): List<AppKey> {
         val byPkg = apps.groupBy { it.pkg }
         return repo.preferredDockPackages().distinct().mapNotNull { byPkg[it]?.firstOrNull()?.key }
+    }
+
+    /** Every app as its own icon, no folders: the dock, the starter widgets, then the apps in order. */
+    private fun plainLayout(s: GridSpec, dock: List<AppKey>, widgets: List<WidgetItem>): HomeLayout {
+        val base = DefaultLayoutBuilder.build(apps.map { it.facts }, emptyList(), s.grid, s.dockCapacity)
+        val dockKeys = dock.distinct().take(s.dockCapacity)
+        val items = widgets + base.allItems().filterIsInstance<com.shatheitguy.launcher.core.AppItem>().filter { it.key !in dockKeys }.toList()
+        val raw = base.copy(pages = listOf(items), dock = dockKeys.map { com.shatheitguy.launcher.core.AppItem(it) })
+        return LayoutOps.normalize(raw, s.grid, s.dockCapacity)
     }
 
     /** Everyday apps as single icons, every other app in a category folder, like a fresh iOS Home Screen. */
@@ -225,7 +230,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         val s = spec ?: return
         layout?.widgetIds()?.filter { it >= 0 }?.forEach { widgets.delete(it) }
         store.clear()
-        commit(groupedLayout(s, defaultDock(), BuiltinWidgets.starter()))
+        commit(plainLayout(s, defaultDock(), BuiltinWidgets.starter()))
     }
 
     override fun onCleared() {

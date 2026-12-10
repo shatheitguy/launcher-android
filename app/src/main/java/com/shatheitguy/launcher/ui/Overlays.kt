@@ -507,7 +507,7 @@ fun AlertOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
                 )
                 AlertState.ResetLayout -> IosAlert(
                     title = "Reset Home Screen?",
-                    message = "Your Home Screen goes back to the starting layout, with apps grouped into folders. Widgets are removed; apps stay in the App Library.",
+                    message = "Your Home Screen goes back to the starting layout, with every app as its own icon. Widgets are removed; apps stay in the App Library.",
                     buttons = listOf(
                         Triple("Reset", true, false) to { ui.alert = null; ui.settingsOpen = false; vm.resetLayout() },
                         Triple("Cancel", false, true) to { ui.alert = null },

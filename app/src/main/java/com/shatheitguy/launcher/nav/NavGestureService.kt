@@ -236,11 +236,16 @@ class NavGestureService : AccessibilityService() {
     private fun openSwitcher() = captureFront { openSwitcherNow() }
 
     private fun openSwitcherNow() {
-        val anim = ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
+        val from = frontPackage?.takeIf { it != packageName && Snapshots.shots.containsKey(it) }
+        // With a picture of the app, Home appears at once and shrinks that picture into its card,
+        // like iOS; without one, the usual close animation.
+        val anim = if (from != null) ActivityOptions.makeCustomAnimation(this, 0, 0)
+        else ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
         startActivity(
             Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(MainActivity.EXTRA_OPEN_SWITCHER, true),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION.takeIf { from != null }.let { it ?: 0 })
+                .putExtra(MainActivity.EXTRA_OPEN_SWITCHER, true)
+                .putExtra(MainActivity.EXTRA_SWITCHER_FROM, from),
             anim.toBundle(),
         )
     }
@@ -395,7 +400,7 @@ class NavGestureService : AccessibilityService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pressed = hit(e.x); invalidate()
-                    if (pressed >= 0) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (pressed >= 0) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     if (pressed == 2) startCapture()
                 }
                 MotionEvent.ACTION_UP -> {
@@ -417,8 +422,7 @@ class NavGestureService : AccessibilityService() {
         const val BAR_DP = 48
         /** A light tick when swipe-and-pause opens Recent apps, like iPhone's soft tap; not a long buzz. */
         private val HAPTIC_FEEDBACK_ENABLED_CONSTANT =
-            if (Build.VERSION.SDK_INT >= 34) android.view.HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
-            else android.view.HapticFeedbackConstants.CLOCK_TICK
+            android.view.HapticFeedbackConstants.CLOCK_TICK
 
         fun isEnabled(context: Context): Boolean {
             val me = ComponentName(context, NavGestureService::class.java).flattenToString()

@@ -157,6 +157,12 @@ class UiState(val vm: LauncherViewModel) {
         openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen || editPages
     }
 
+    /** Package Recent apps was opened from (its picture zooms into its card), or null. */
+    var switcherFrom by mutableStateOf<String?>(null)
+
+    /** The Home Screen pager is moving (swiped or flipped during a drag). */
+    var pageScrolling by mutableStateOf(false)
+
     fun requestPage(page: Int, animate: Boolean = true) {
         pageRequest = PageRequest(page, ++nonce, animate)
     }
@@ -267,6 +273,9 @@ class UiState(val vm: LauncherViewModel) {
     fun tick() {
         val s = drag ?: return
         val now = SystemClock.uptimeMillis()
+        // While a page slides past, cell positions don't match the screen: leave icons where they
+        // are until it settles, then give the finger a moment before anything moves.
+        if (pageScrolling) { s.pending = null; s.pendingSince = now; s.edgeSince = now; return }
         val desired = computeTarget(s)
         if (desired == s.target) {
             s.pending = null
@@ -296,7 +305,7 @@ class UiState(val vm: LauncherViewModel) {
         }
         if (side == 0 || s.pointer.y > g.dockRect.top) { s.edgeSide = 0; return }
         if (side != s.edgeSide) { s.edgeSide = side; s.edgeSince = now; return }
-        if (now - s.edgeSince > 650) {
+        if (now - s.edgeSince > 550) {
             val pages = previewLayout?.pages?.size ?: 1
             val next = (currentPage + side).coerceIn(0, pages) // index == pages is the blank page for a new one
             if (next != currentPage) requestPage(next)

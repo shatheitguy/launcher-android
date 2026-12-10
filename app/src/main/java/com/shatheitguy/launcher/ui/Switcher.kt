@@ -65,12 +65,49 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics) {
+    val fromApp = ui.switcherFrom?.let { Snapshots.shots[it] }
     AnimatedVisibility(
         visible = ui.switcherOpen,
-        enter = fadeIn(tween(180)) + scaleIn(tween(260), initialScale = 0.94f),
+        enter = if (fromApp != null) androidx.compose.animation.EnterTransition.None else fadeIn(tween(180)) + scaleIn(tween(260), initialScale = 0.94f),
         exit = fadeOut(tween(150)) + scaleOut(tween(180), targetScale = 0.96f),
     ) {
-        SwitcherContent(vm, ui, host, m)
+        val zoom = remember { androidx.compose.animation.core.Animatable(if (fromApp != null) 0f else 1f) }
+        LaunchedEffect(Unit) {
+            if (fromApp != null) zoom.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f))
+            ui.switcherFrom = null
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (fromApp == null) 1f else (zoom.value * 1.6f - 0.3f).coerceIn(0f, 1f) }) {
+            SwitcherContent(vm, ui, host, m)
+        }
+        if (fromApp != null && zoom.value < 0.995f) ZoomingApp(fromApp, zoom.value)
+    }
+}
+
+/**
+ * The app you were in, shrinking into its card: it starts full screen, lifts a little as it
+ * shrinks (as if following the finger up), and lands where the first card sits.
+ */
+@Composable
+private fun ZoomingApp(shot: androidx.compose.ui.graphics.ImageBitmap, t: Float) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val endScale = 0.60f
+        // The first card's centre: the card plus its 42 dp label row are centred on the screen.
+        val endDy = with(density) { 21.dp.toPx() }
+        val lift = with(density) { -maxHeight.toPx() * 0.06f } * kotlin.math.sin(Math.PI * t.coerceIn(0f, 1f)).toFloat()
+        val radius = with(density) { (30.dp / endScale).toPx() } * t.coerceIn(0f, 1f) + with(density) { 12.dp.toPx() } * (1f - t.coerceIn(0f, 1f))
+        androidx.compose.foundation.Image(
+            shot, null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val s = 1f + (endScale - 1f) * t
+                scaleX = s; scaleY = s
+                translationY = endDy * t + lift
+                shape = RoundedCornerShape(radius)
+                clip = true
+                shadowElevation = 24.dp.toPx() * t
+            },
+        )
     }
 }
 

@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) ui.switcherOpen = true
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
         savedInstanceState?.let { b ->
             val id = b.getInt("pw_id", -1)
@@ -92,7 +92,10 @@ class MainActivity : ComponentActivity(), LauncherHost {
             val systemDark = isSystemInDarkTheme()
             val iconLook by vm.prefs.iconLook.collectAsState()
             LaunchedEffect(iconLook, systemDark) { vm.repo.setIconsDark(iconsDarkFor(iconLook, systemDark)) }
-            CompositionLocalProvider(LocalPalette provides if (systemDark) DarkPalette else LightPalette) {
+            val clarity by vm.prefs.glassClarity.collectAsState()
+            val tint by vm.prefs.glassTint.collectAsState()
+            val base = if (systemDark) DarkPalette else LightPalette
+            CompositionLocalProvider(LocalPalette provides base.withGlass(clarity, tint)) {
                 LauncherRoot(vm, ui, this)
             }
         }
@@ -141,6 +144,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_SWITCHER, false)) {
             ui.home(alreadyOnHome = false)
+            ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM)
             ui.switcherOpen = true
             return
         }
@@ -189,7 +193,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         leftForApp = true
         Actions.startShortcut(this, s, window.decorView, bounds)
     }
-    override fun haptic() { window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+    override fun haptic() { window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
     override fun expandNotifications() = Actions.expandNotifications(this)
     override fun requestDefaultHome() = Actions.requestDefaultHome(this)
 
@@ -319,5 +323,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         const val REQ_LOCATION = 51
         /** Sent by Home gestures (swipe up and hold): show the App Switcher. */
         const val EXTRA_OPEN_SWITCHER = "com.shatheitguy.launcher.OPEN_SWITCHER"
+        /** The app Recent apps was opened from: its picture zooms down into its card. */
+        const val EXTRA_SWITCHER_FROM = "com.shatheitguy.launcher.SWITCHER_FROM"
     }
 }

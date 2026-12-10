@@ -278,6 +278,21 @@ private fun HomeScreenPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
             }
         }
         item {
+            val clarity by vm.prefs.glassClarity.collectAsState()
+            val tint by vm.prefs.glassTint.collectAsState()
+            Group(header = "Glass", footer = "Changes the glass on the dock, folders, widgets and App Library. Clear lets more of your wallpaper through; Tinted darkens the glass.") {
+                GlassPreview()
+                Divider(16.dp)
+                SliderRow("Transparency", "Frosted", "Clear", clarity) { vm.prefs.setGlassClarity(it) }
+                Divider(16.dp)
+                SliderRow("Tint", "Clear", "Tinted", tint) { vm.prefs.setGlassTint(it) }
+                Divider(16.dp)
+                SettingRow(null, Color.Transparent, "Reset Glass", accent = true, chevron = false, last = true) {
+                    vm.prefs.setGlassClarity(0.5f); vm.prefs.setGlassTint(0f)
+                }
+            }
+        }
+        item {
             Group(header = "Newly Downloaded Apps") {
                 CheckRow("Add to Home Screen", addNew) { vm.prefs.setAddNewToHome(true) }
                 Divider(16.dp)
@@ -569,6 +584,41 @@ private fun AppearanceChoice(label: String, id: String, selected: Boolean, modif
                 .then(if (!selected) Modifier.background(secondary().copy(alpha = 0.25f), CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) { if (selected) BasicText("✓", style = text(12.sp, FontWeight.Bold, Color.White)) }
+    }
+}
+
+/** A slice of wallpaper with a glass dock and folder on it, so the sliders show their effect. */
+@Composable
+private fun GlassPreview() {
+    val p = palette()
+    Box(
+        Modifier.fillMaxWidth().padding(14.dp).height(130.dp).clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF1E3C72), Color(0xFF8E5BFF), Color(0xFFFF6FA8), Color(0xFFFFB86B)))),
+    ) {
+        Box(Modifier.align(Alignment.TopStart).padding(14.dp).size(64.dp).glass(RoundedCornerShape(16.dp), p.glass, p.glassBorder))
+        Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(width = 130.dp, height = 64.dp).glass(RoundedCornerShape(20.dp), p.glass, p.glassBorder))
+        Box(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth(0.85f).height(38.dp).glass(RoundedCornerShape(19.dp), p.glassStrong, p.glassBorder))
+    }
+}
+
+/** An iOS-style slider: blue fill on a grey track, a white round knob, labels at either end. */
+@Composable
+private fun SliderRow(title: String, start: String, end: String, value: Float, onChange: (Float) -> Unit) {
+    val p = palette()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        BasicText(title, style = text(17.sp))
+        androidx.compose.material3.Slider(
+            value = value, onValueChange = onChange,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = Color.White, activeTrackColor = p.accent,
+                inactiveTrackColor = if (p.dark) Color(0xFF39393D) else Color(0xFFE3E3E8),
+                activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
+            ),
+        )
+        Row(Modifier.fillMaxWidth()) {
+            BasicText(start, style = text(13.sp, color = secondary()), modifier = Modifier.weight(1f))
+            BasicText(end, style = text(13.sp, color = secondary()))
+        }
     }
 }
 

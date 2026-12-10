@@ -99,6 +99,19 @@ val DarkPalette = Palette(
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
 /**
+ * The palette with the glass adjusted by the Home Screen's Glass settings: [clarity] 0 is frosted,
+ * 0.5 the default, 1 nearly clear; [tint] 0 is clear white glass, 1 a dark smoky tint.
+ */
+fun Palette.withGlass(clarity: Float, tint: Float): Palette {
+    val k = if (clarity < 0.5f) 1.7f + (1f - 1.7f) * (clarity * 2f) else 1f + (0.3f - 1f) * ((clarity - 0.5f) * 2f)
+    val tone = androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1E), tint.coerceIn(0f, 1f))
+    // A dark tint needs more body to read as tinted rather than dimmed.
+    val boost = 1f + tint * 0.9f
+    fun g(c: Color) = tone.copy(alpha = (c.alpha * k * boost).coerceIn(0.03f, 0.9f))
+    return copy(glass = g(glass), glassStrong = g(glassStrong), glassBorder = glassBorder.copy(alpha = (glassBorder.alpha * (0.6f + 0.4f * k)).coerceIn(0.05f, 0.6f)))
+}
+
+/**
  * Inter (SIL Open Font License, see assets/licenses/Inter-OFL.txt): a free typeface close to the
  * system font iOS uses. It's a variable font, so each weight is the same file at a different setting.
  */
@@ -135,10 +148,11 @@ fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier = drawWit
     val path = Path().apply { addOutline(outline) }
     val a = fill.alpha
     val w = Color.White
+    val tone = fill.copy(alpha = 1f)
     val body = Brush.verticalGradient(
-        0f to w.copy(alpha = (a + 0.10f).coerceAtMost(1f)),
-        0.45f to w.copy(alpha = a),
-        1f to w.copy(alpha = (a - 0.05f).coerceAtLeast(0.04f)),
+        0f to tone.copy(alpha = (a + 0.10f).coerceAtMost(1f)),
+        0.45f to tone.copy(alpha = a),
+        1f to tone.copy(alpha = (a - 0.05f).coerceAtLeast(0.04f)),
     )
     val sheen = Brush.radialGradient(
         listOf(w.copy(alpha = 0.22f), Color.Transparent),
