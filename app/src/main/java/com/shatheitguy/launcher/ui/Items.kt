@@ -204,13 +204,13 @@ fun Modifier.pressDim(pressed: Boolean): Modifier = composed {
 }
 
 /** Edit-mode wobble: each item rocks by a couple of degrees, out of step with its neighbours. */
-fun Modifier.jiggle(active: Boolean, time: State<Float>?, seed: Int): Modifier =
+fun Modifier.jiggle(active: Boolean, time: State<Float>?, seed: Int, amount: Float = 1f): Modifier =
     if (!active || time == null) this else graphicsLayer {
         val phase = (seed and 0xff) / 255f
         val dir = if (seed and 0x100 == 0) 1f else -1f
         val speed = if (seed and 0x200 == 0) 4f else 5f // whole turns per timeline loop, so it never jumps
-        rotationZ = dir * 1.6f * sin(((time.value * speed + phase) * 2f * PI).toFloat())
-        translationY = 0.5f * density * sin(((time.value * speed * 2f + phase) * 2f * PI).toFloat())
+        rotationZ = amount * dir * 1.6f * sin(((time.value * speed + phase) * 2f * PI).toFloat())
+        translationY = amount * 0.5f * density * sin(((time.value * speed * 2f + phase) * 2f * PI).toFloat())
     }
 
 @Composable

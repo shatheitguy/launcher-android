@@ -15,7 +15,8 @@ val keyProps = Properties().apply {
 fun signingValue(name: String, env: String): String? =
     keyProps.getProperty(name) ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 val releaseStore = signingValue("storeFile", "LAUNCHER_KEYSTORE")
-val hasReleaseKey = releaseStore != null && file(releaseStore).exists()
+// -PtestSign signs a release build with the debug key, to update a test install signed that way.
+val hasReleaseKey = (releaseStore != null && file(releaseStore).exists()) && !project.hasProperty("testSign")
 
 android {
     namespace = "com.shatheitguy.launcher"

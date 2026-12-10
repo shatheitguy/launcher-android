@@ -30,6 +30,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.fadeIn
@@ -242,8 +243,11 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         val launchPush by animateFloatAsState(if (ui.launching) 1.08f else 1f, spring(dampingRatio = 0.9f, stiffness = 500f), label = "push")
         LaunchedEffect(ui.launching) { if (ui.launching) { delay(450); ui.launching = false } }
 
-        val blur by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, tween(260), label = "blur")
-        val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, tween(260), label = "dim")
+        // Starting a drag from the touch-and-hold menu drops the blur at once: fading a
+        // full-screen blur out under a moving icon looks washed out and costs frames.
+        val blurSpec = if (ui.drag != null) snap<androidx.compose.ui.unit.Dp>() else tween(260)
+        val blur by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, blurSpec, label = "blur")
+        val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, if (ui.drag != null) snap() else tween(260), label = "dim")
 
         Box(
             Modifier
@@ -518,7 +522,7 @@ fun HomeItemView(
                         onLongPress = { b -> ui.menu = MenuState(item, b, source) },
                         onDragStart = { pos, b -> ui.startDrag(item, pos, b, fromLibrary = false, ghost = snapshot(viewRef.view)) },
                     )
-                    .jiggle(jiggle, jiggleTime, seed)
+                    .jiggle(jiggle, jiggleTime, seed, amount = (m.icon / maxOf(w, h)).coerceIn(0.25f, 1f))
             ) {
                 if (kind != null) {
                     val weather by vm.weather.now.collectAsState()
@@ -704,7 +708,7 @@ private fun DragGhost(vm: LauncherViewModel, ui: UiState, m: Metrics) {
     val h = with(density) { s.ghostSize.height.toDp() }
     // Picked up: the icon lifts under your finger with a little spring and a soft shadow.
     val lift = remember(s) { Animatable(1f) }
-    LaunchedEffect(s) { lift.animateTo(1.14f, spring(dampingRatio = 0.55f, stiffness = 650f)) }
+    LaunchedEffect(s) { lift.animateTo(1.14f, spring(dampingRatio = 0.72f, stiffness = 700f)) }
     Box(
         Modifier
             .offset { IntOffset(s.ghostTopLeft.x.roundToInt(), s.ghostTopLeft.y.roundToInt()) }
