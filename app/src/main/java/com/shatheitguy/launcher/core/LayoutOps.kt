@@ -198,7 +198,12 @@ object LayoutOps {
         val dock = dockItems.filter { it !is WidgetItem }.take(dockCapacity)
         val spill = dockItems.filter { it !in dock }
 
-        val queue = layout.pages.map { page -> page.mapNotNull(::clean) }.toMutableList()
+        val queue = layout.pages.map { page ->
+            val items = page.mapNotNull(::clean)
+            // An added empty page keeps its marker only while nothing else is on it.
+            if (items.any { !(it is GapItem && it.isPageMarker) }) items.filterNot { it is GapItem && it.isPageMarker }
+            else items.filter { it is GapItem && it.isPageMarker }.take(1)
+        }.toMutableList()
         if (spill.isNotEmpty()) {
             if (queue.isEmpty()) queue += emptyList<HomeItem>()
             queue[queue.lastIndex] = queue.last() + spill
@@ -211,7 +216,7 @@ object LayoutOps {
             val items = carry + (queue.getOrNull(i) ?: emptyList())
             val result = GridPacker.pack(items, grid)
             val placedIds = result.placed.mapTo(HashSet()) { it.item.id }
-            pages += items.filter { it.id in placedIds }.dropLastWhile { it is GapItem }
+            pages += items.filter { it.id in placedIds }.dropLastWhile { it is GapItem && !it.isPageMarker }
             carry = result.overflow.filterNot { it is GapItem }
             i++
         }

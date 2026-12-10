@@ -14,6 +14,13 @@ object PageOps {
     fun canRemove(layout: HomeLayout, page: Int): Boolean =
         page in layout.pages.indices && layout.pages[page].none { it is WidgetItem }
 
+    /** Adds an empty page at [at] (the end by default); it stays until removed, even with nothing on it. */
+    fun add(layout: HomeLayout, at: Int = layout.pages.size, id: String = "page-" + System.nanoTime().toString(36)): HomeLayout {
+        val pages = layout.pages.toMutableList()
+        pages.add(at.coerceIn(0, pages.size), listOf(GapItem(id)))
+        return layout.copy(pages = pages)
+    }
+
     fun remove(layout: HomeLayout, page: Int): HomeLayout {
         if (!canRemove(layout, page)) return layout
         val pages = layout.pages.toMutableList().apply { removeAt(page) }

@@ -22,4 +22,16 @@ class PageOpsTest {
         assertFalse(PageOps.canRemove(HomeLayout(listOf(w)), 0))
         assertTrue(PageOps.canRemove(HomeLayout(listOf(a)), 0))
     }
+
+    @Test fun addedEmptyPageSurvivesNormalize() {
+        val l = PageOps.add(HomeLayout(listOf(a)), id = "page-x")
+        val n = LayoutOps.normalize(l, GridSize(4, 6), 4)
+        assertEquals(2, n.pages.size)
+        assertEquals(listOf<HomeItem>(GapItem("page-x")), n.pages[1])
+    }
+    @Test fun markerGoesOnceAppArrives() {
+        val l = HomeLayout(listOf(a, listOf(GapItem("page-x"), AppItem("b"))))
+        val n = LayoutOps.normalize(l, GridSize(4, 6), 4)
+        assertEquals(listOf<HomeItem>(AppItem("b")), n.pages[1])
+    }
 }

@@ -103,6 +103,16 @@ class MainActivity : ComponentActivity(), LauncherHost {
         lifecycleScope.launch {
             snapshotFlow { ui.blurHome }.collect { setWindowBlur(it) }
         }
+        lifecycleScope.launch {
+            // Edit mode: the + and Done buttons take the status bar's place, as on iOS.
+            snapshotFlow { ui.jiggle || ui.editPages }.collect { edit ->
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (edit) hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                    else show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                }
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

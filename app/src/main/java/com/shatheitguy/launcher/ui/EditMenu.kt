@@ -53,6 +53,10 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,7 +95,7 @@ fun EditMenu(ui: UiState, m: Metrics) {
         ui.editMenu,
         enter = fadeIn(tween(140)) + scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.6f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
         exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.8f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
-        modifier = Modifier.padding(top = (m.topInset - 4.dp).coerceAtLeast(6.dp) + 40.dp, start = 14.dp),
+        modifier = Modifier.padding(top = ((m.topInset - 32.dp) / 2 + 2.dp).coerceAtLeast(4.dp) + 40.dp, start = 14.dp),
     ) {
         Column(
             Modifier.width(250.dp).clip(RoundedCornerShape(14.dp)).background(p.menu),
@@ -135,73 +139,153 @@ private fun MenuLine() = Box(Modifier.fillMaxWidth().height(0.5.dp).background(p
 fun EditPagesSheet(vm: LauncherViewModel, ui: UiState, m: Metrics) {
     val layout = vm.layout ?: return
     val grid = vm.spec?.grid ?: return
-    val p = palette()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val pages = layout.pages
+    val count = pages.size + 1 // the pages, then the Add Page tile
+    val cols = when {
+        m.isTablet -> if (count <= 4) count.coerceAtLeast(2) else 4
+        count <= 4 -> 2
+        else -> 3
+    }
+    val gap = 22.dp
+    val side = 28.dp
+    val tileW = ((m.screenW - side * 2 - gap * (cols - 1)) / cols).coerceAtMost(210.dp)
+    val tileH = tileW * (m.screenH / m.screenW)
+    val rowH = tileH + 18.dp
+    // Touch and hold a page, then drag it to a new place; it moves when you let go.
+    var dragFrom by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var dragOffset by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
+    val stepX = with(density) { (tileW + gap).toPx() }
+    val stepY = with(density) { (rowH + gap).toPx() }
+    fun hovered(): Int {
+        if (dragFrom < 0) return -1
+        val c = (dragFrom % cols + (dragOffset.x / stepX).let { kotlin.math.round(it).toInt() }).coerceIn(0, cols - 1)
+        val r = (dragFrom / cols + (dragOffset.y / stepY).let { kotlin.math.round(it).toInt() }).coerceAtLeast(0)
+        return (r * cols + c).coerceIn(0, pages.lastIndex)
+    }
+    val target = hovered()
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(remember0(), null) { ui.editPages = false },
-        contentAlignment = Alignment.Center,
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)).clickable(remember0(), null) { ui.editPages = false },
     ) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            BasicText("Edit Pages", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold))
-            Spacer(Modifier.height(4.dp))
-            BasicText(
-                "Move a page with the arrows. Removing one keeps its apps in the App Library.",
-                style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp, textAlign = TextAlign.Center),
-                modifier = Modifier.padding(horizontal = 32.dp),
-            )
-            Spacer(Modifier.height(18.dp))
-            val cardW = (m.screenW * 0.42f).coerceAtMost(220.dp)
-            val cardH = cardW * (m.screenH / m.screenW) * 0.86f
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                itemsIndexed(layout.pages, key = { i, page -> page.firstOrNull()?.id ?: "empty$i" }) { i, page ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.animateItem()) {
-                        Box(
-                            Modifier.size(cardW, cardH).clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .clickable(remember0(), null) {},
-                        ) {
-                            PageThumb(vm, page, grid, cardW)
-                            if (layout.pages.size > 1 || page.isNotEmpty()) {
-                                val removable = PageOps.canRemove(layout, i)
-                                Box(
-                                    Modifier.align(Alignment.TopStart).padding(8.dp).size(26.dp).clip(CircleShape)
-                                        .background(if (removable) Color(0xFF8E8E93) else Color(0x558E8E93))
-                                        .clickable(enabled = removable) { vm.edit { l, _ -> PageOps.remove(l, i) } },
-                                    contentAlignment = Alignment.Center,
-                                ) { Icon(Icons.Filled.Close, "Remove page", tint = Color.White, modifier = Modifier.size(16.dp)) }
+        Box(Modifier.align(Alignment.TopEnd).padding(top = ((m.topInset - 32.dp) / 2 + 2.dp).coerceAtLeast(4.dp), end = 14.dp)) {
+            Pill(onClick = { ui.editPages = false }) {
+                BasicText("Done", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+            }
+        }
+        Column(
+            Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(vertical = m.topInset + 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val rows = (count + cols - 1) / cols
+            for (r in 0 until rows) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (c in 0 until cols) {
+                        val i = r * cols + c
+                        when {
+                            i < pages.size -> {
+                                // Where this page shows while another is dragged over the grid.
+                                val shownAt = when {
+                                    dragFrom < 0 || i == dragFrom -> i
+                                    dragFrom < target && i in (dragFrom + 1)..target -> i - 1
+                                    dragFrom > target && i in target until dragFrom -> i + 1
+                                    else -> i
+                                }
+                                val dx = with(density) { ((tileW + gap) * (shownAt % cols - c).toFloat()).toPx() }
+                                val dy = with(density) { ((rowH + gap) * (shownAt / cols - r).toFloat()).toPx() }
+                                val ax by androidx.compose.animation.core.animateFloatAsState(dx, androidx.compose.animation.core.spring<Float>(dampingRatio = 0.8f, stiffness = 500f), label = "x")
+                                val ay by androidx.compose.animation.core.animateFloatAsState(dy, androidx.compose.animation.core.spring<Float>(dampingRatio = 0.8f, stiffness = 500f), label = "y")
+                                val dragging = i == dragFrom
+                                PageTile(
+                                    vm, pages[i], grid, tileW, tileH,
+                                    removable = PageOps.canRemove(layout, i) && pages.size > 1,
+                                    hasWidgets = !PageOps.canRemove(layout, i),
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            translationX = if (dragging) dragOffset.x else ax
+                                            translationY = if (dragging) dragOffset.y else ay
+                                            val k = if (dragging) 1.06f else 1f
+                                            scaleX = k; scaleY = k
+                                        }
+                                        .then(if (dragging) Modifier.zIndex(1f) else Modifier)
+                                        .pointerInput(i, pages.size) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { dragFrom = i; dragOffset = Offset.Zero },
+                                                onDrag = { ch, d -> ch.consume(); dragOffset += d },
+                                                onDragEnd = {
+                                                    val to = hovered()
+                                                    if (to >= 0 && to != dragFrom) { val f = dragFrom; vm.edit { l, _ -> PageOps.move(l, f, to) } }
+                                                    dragFrom = -1; dragOffset = Offset.Zero
+                                                },
+                                                onDragCancel = { dragFrom = -1; dragOffset = Offset.Zero },
+                                            )
+                                        },
+                                    onRemove = { vm.edit { l, _ -> PageOps.remove(l, i) } },
+                                )
                             }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Arrow(Icons.Filled.KeyboardArrowLeft, enabled = i > 0) { vm.edit { l, _ -> PageOps.move(l, i, i - 1) } }
-                            BasicText("${i + 1}", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 12.dp))
-                            Arrow(Icons.Filled.KeyboardArrowRight, enabled = i < layout.pages.lastIndex) { vm.edit { l, _ -> PageOps.move(l, i, i + 1) } }
-                        }
-                        if (!PageOps.canRemove(layout, i)) {
-                            BasicText("Has widgets", style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp))
+                            i == pages.size -> AddPageTile(tileW, tileH) { vm.edit { l, _ -> PageOps.add(l) } }
+                            else -> Spacer(Modifier.width(tileW))
                         }
                     }
                 }
+                if (r < rows - 1) Spacer(Modifier.height(gap))
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
             BasicText(
-                "Done",
-                style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).clickable { ui.editPages = false }
-                    .padding(horizontal = 26.dp, vertical = 10.dp),
+                "Touch and hold a page to move it.",
+                style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, textAlign = TextAlign.Center),
             )
         }
     }
 }
 
 @Composable
-private fun Arrow(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = if (enabled) 0.2f else 0.06f)).clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = Color.White.copy(alpha = if (enabled) 1f else 0.3f), modifier = Modifier.size(22.dp)) }
+private fun PageTile(
+    vm: LauncherViewModel, page: List<com.shatheitguy.launcher.core.HomeItem>, grid: com.shatheitguy.launcher.core.GridSize,
+    w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, removable: Boolean, hasWidgets: Boolean,
+    modifier: Modifier, onRemove: () -> Unit,
+) {
+    val p = palette()
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(w, h)) {
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(w * 0.12f))
+                    .glass(RoundedCornerShape(w * 0.12f), p.glass, p.glassBorder)
+                    .clickable(remember0(), null) {},
+            ) { PageThumb(vm, page, grid, w) }
+            // iOS's minus badge, sitting half off the corner.
+            if (removable) Box(
+                Modifier.offset((-8).dp, (-8).dp).size(26.dp).clip(CircleShape).background(Color(0xFFE5E5EA))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.size(width = 11.dp, height = 2.dp).background(Color.Black.copy(alpha = 0.8f))) }
+        }
+        Spacer(Modifier.height(6.dp))
+        BasicText(
+            if (hasWidgets) "Has widgets" else if (page.none { it !is com.shatheitguy.launcher.core.GapItem }) "Empty" else " ",
+            style = TextStyle(fontFamily = Inter, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp),
+        )
+    }
+}
+
+@Composable
+private fun AddPageTile(w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(w, h).clip(RoundedCornerShape(w * 0.12f)).background(Color.White.copy(alpha = 0.10f))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                BasicText("Add Page", style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        BasicText(" ", style = TextStyle(fontFamily = Inter, fontSize = 11.sp))
+    }
 }
 
 /** A miniature of one page: its icons, folders and widgets where they sit. */

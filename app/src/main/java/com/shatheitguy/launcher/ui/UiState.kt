@@ -85,6 +85,7 @@ class DragSession(
     internal var pendingSince = 0L
     internal var edgeSince = 0L
     internal var edgeSide = 0
+    internal var edgeFlips = 0
     val ghostTopLeft: Offset get() = pointer - touchOffset
 }
 
@@ -304,8 +305,10 @@ class UiState(val vm: LauncherViewModel) {
             else -> 0
         }
         if (side == 0 || s.pointer.y > g.dockRect.top) { s.edgeSide = 0; return }
-        if (side != s.edgeSide) { s.edgeSide = side; s.edgeSince = now; return }
-        if (now - s.edgeSince > 550) {
+        if (side != s.edgeSide) { s.edgeSide = side; s.edgeSince = now; s.edgeFlips = 0; return }
+        // First flip comes quickly; holding on keeps flipping, more slowly, so it doesn't overshoot.
+        if (now - s.edgeSince > if (s.edgeFlips == 0) 380 else 850) {
+            s.edgeFlips++
             val pages = previewLayout?.pages?.size ?: 1
             val next = (currentPage + side).coerceIn(0, pages) // index == pages is the blank page for a new one
             if (next != currentPage) requestPage(next)

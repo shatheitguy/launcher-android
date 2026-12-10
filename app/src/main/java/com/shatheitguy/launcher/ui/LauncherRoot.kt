@@ -54,7 +54,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -174,7 +174,9 @@ private fun computeMetrics(spec: GridSpec, w: Dp, h: Dp, top: Dp, bottom: Dp): M
 fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
     val density = LocalDensity.current
     val config = LocalConfiguration.current
-    val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    // Ignoring visibility: edit mode hides the status bar, and the grid mustn't jump when it does.
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    val topInset = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
     // Home's own 3-button bar isn't a system navigation bar, so make room for it explicitly.
     val bottomInset = maxOf(
         with(density) { WindowInsets.navigationBars.getBottom(this).toDp() },
@@ -205,7 +207,8 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                 dockSlotW = m.dockSlotW.toPx(),
                 dockCapacity = spec.dockCapacity,
                 screenW = m.screenW.toPx(),
-                edgePx = 36.dp.toPx(),
+                // A wide edge zone: curved-edge phones ignore touches right at the rim.
+                edgePx = (m.screenW * 0.13f).coerceIn(44.dp, 72.dp).toPx(),
             )
         }
 
@@ -638,7 +641,7 @@ private fun EditBar(ui: UiState, m: Metrics) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = (m.topInset - 4.dp).coerceAtLeast(6.dp), start = 14.dp, end = 14.dp),
+            .padding(top = ((m.topInset - 32.dp) / 2 + 2.dp).coerceAtLeast(4.dp), start = 14.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Add Widget, Customize, Edit Wallpaper, Edit Pages and Settings, like iOS's Edit menu.

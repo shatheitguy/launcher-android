@@ -36,6 +36,9 @@ data class WidgetItem(val widgetId: Int, val provider: String, val size: WidgetS
  * An empty cell you left on purpose, so icons stay where you put them (like iOS 18 and later)
  * instead of always packing to the top. Invisible; never in the dock or a folder.
  */
+/** Holds an otherwise empty page open (added in Edit Pages); dropped once the page has anything else. */
+val GapItem.isPageMarker: Boolean get() = gapId.startsWith("page-")
+
 data class GapItem(val gapId: String) : HomeItem {
     override val id: String get() = "g:$gapId"
 }
