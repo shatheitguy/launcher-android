@@ -289,6 +289,20 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                 }
             }
             item {
+                val navMode = remember(ui.resumeCount) { Actions.navigationMode(context) }
+                Group(
+                    "Navigation",
+                    footer = "Home gestures: swipe up from the bottom edge to go Home, swipe up and hold for recent apps, swipe sideways for the previous app. Turn them on in Accessibility (Installed apps → Home gestures). Back stays Android's edge swipe. Choose gestures or buttons in Android's navigation settings.",
+                ) {
+                    val gesturesOn = remember(ui.resumeCount) { com.shatheitguy.launcher.nav.NavGestureService.isEnabled(context) }
+                    Row("Home gestures", value = if (gesturesOn) "On" else "Turn On…", accent = !gesturesOn) {
+                        Actions.start(context, android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    Divider()
+                    Row("Gestures or buttons", value = navMode.ifEmpty { "Open" }, accent = true) { Actions.openNavigationSettings(context) }
+                }
+            }
+            item {
                 Group("Swipe down on the Home Screen") {
                     Choice("Search", swipe == SwipeDownAction.SEARCH) { vm.prefs.setSwipeDown(SwipeDownAction.SEARCH) }
                     Divider()

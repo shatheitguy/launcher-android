@@ -155,6 +155,39 @@ object Actions {
         start(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
+    /** Android's own navigation chooser (gestures or buttons); only Settings may switch it. */
+    fun openNavigationSettings(context: Context) = startFirst(
+        context,
+        Intent("com.android.settings.NAVIGATION_MODE_SETTINGS"),
+        Intent("com.android.settings.GESTURE_NAVIGATION_SETTINGS"),
+        Intent("com.android.settings.NAVIGATION_SETTINGS"),
+        Intent(android.provider.Settings.ACTION_SETTINGS),
+    )
+
+    /** The tablet maker's taskbar page, where the dock shown inside apps can be turned off. */
+    fun openTaskbarSettings(context: Context) = startFirst(
+        context,
+        Intent("com.zui.settings.navigation_settings"),
+        Intent("com.android.settings.NAVIGATION_SETTINGS"),
+        Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS),
+    )
+
+    /** "Gestures", "Buttons" or "Two buttons", from the system's navigation setting. */
+    fun navigationMode(context: Context): String =
+        when (runCatching { android.provider.Settings.Secure.getInt(context.contentResolver, "navigation_mode") }.getOrDefault(-1)) {
+            2 -> "Gestures"
+            1 -> "Two buttons"
+            0 -> "Buttons"
+            else -> ""
+        }
+
+    private fun startFirst(context: Context, vararg intents: Intent): Boolean = intents.any { i ->
+        runCatching {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+        }.isSuccess
+    }
+
     fun openWallpaperPicker(context: Context) {
         start(context, Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"))
     }

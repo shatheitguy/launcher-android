@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">Home</string>
     <string name="badges_service">Home badges</string>
+    <string name="nav_gestures_label">Home gestures</string>
+    <string name="nav_gestures_description">Adds Home\'s own navigation gestures along the bottom edge: swipe up to go Home, swipe up and hold for recent apps, swipe sideways for the previous app. Home only uses this to see which app is in front and touches on the bottom strip; it never reads what\'s on screen.</string>
 </resources>

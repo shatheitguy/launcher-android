@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Home Screen settling back in as an app closes. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_cubic"
+    android:zAdjustment="bottom">
+    <scale android:duration="320" android:fromXScale="1.06" android:toXScale="1"
+        android:fromYScale="1.06" android:toYScale="1" android:pivotX="50%" android:pivotY="50%" />
+    <alpha android:duration="200" android:fromAlpha="0.6" android:toAlpha="1" />
+</set>

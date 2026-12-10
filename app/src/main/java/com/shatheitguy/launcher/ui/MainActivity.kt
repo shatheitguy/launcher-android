@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) ui.switcherOpen = true
         hintDismissed = vm.prefs.seenDefaultHomeHint
         savedInstanceState?.let { b ->
             val id = b.getInt("pw_id", -1)
@@ -137,6 +138,11 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_SWITCHER, false)) {
+            ui.home(alreadyOnHome = false)
+            ui.switcherOpen = true
+            return
+        }
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
             val alreadyOnHome = hasWindowFocus() && !broughtToFront
@@ -302,5 +308,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         private const val REQ_BIND = 11
         private const val REQ_CONFIG = 12
         const val REQ_LOCATION = 51
+        /** Sent by Home gestures (swipe up and hold): show the App Switcher. */
+        const val EXTRA_OPEN_SWITCHER = "com.shatheitguy.launcher.OPEN_SWITCHER"
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app shrinking towards the bottom and fading as you swipe Home. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_cubic"
+    android:zAdjustment="top">
+    <scale android:duration="300" android:fromXScale="1" android:toXScale="0.55"
+        android:fromYScale="1" android:toYScale="0.55" android:pivotX="50%" android:pivotY="80%" />
+    <alpha android:duration="260" android:startOffset="40" android:fromAlpha="1" android:toAlpha="0" />
+</set>
