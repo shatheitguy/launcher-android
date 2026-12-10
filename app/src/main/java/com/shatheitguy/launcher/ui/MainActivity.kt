@@ -1,0 +1,251 @@
+package com.shatheitguy.launcher.ui
+
+import android.app.WallpaperManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.os.Build
+import android.os.Bundle
+import android.service.notification.NotificationListenerService
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Rect
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.shatheitguy.launcher.core.WidgetSize
+import com.shatheitguy.launcher.data.AppInfo
+import com.shatheitguy.launcher.data.BadgeListener
+import com.shatheitguy.launcher.data.Badges
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the screens ask of the activity: launching, system screens, widget binding. */
+interface LauncherHost {
+    fun launch(app: AppInfo, bounds: Rect?)
+    fun appInfo(app: AppInfo, bounds: Rect?)
+    fun uninstall(app: AppInfo)
+    fun startShortcut(s: ShortcutInfo, bounds: Rect?)
+    fun haptic()
+    fun expandNotifications()
+    fun requestDefaultHome()
+    fun dismissDefaultHomeHint()
+    fun addWidget(info: AppWidgetProviderInfo, size: WidgetSize)
+    fun applyWallpaper(preset: Wallpapers.Preset)
+    val showDefaultHomeHint: Boolean
+    val isDefaultHome: Boolean
+    val badgeAccess: Boolean
+}
+
+class MainActivity : ComponentActivity(), LauncherHost {
+    private val vm: LauncherViewModel by viewModels()
+    private lateinit var ui: UiState
+
+    private var defaultHomeState by mutableStateOf(false)
+    private var badgeAccessState by mutableStateOf(false)
+    private var hintDismissed by mutableStateOf(false)
+
+    /** A widget being added: kept across the bind/configure screens, and across process death. */
+    private data class PendingWidget(val id: Int, val provider: String, val size: WidgetSize, val page: Int)
+    private var pending: PendingWidget? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        ui = UiState(vm)
+        hintDismissed = vm.prefs.seenDefaultHomeHint
+        savedInstanceState?.let { b ->
+            val id = b.getInt("pw_id", -1)
+            if (id >= 0) {
+                pending = PendingWidget(
+                    id, b.getString("pw_provider").orEmpty(),
+                    runCatching { WidgetSize.valueOf(b.getString("pw_size") ?: "") }.getOrDefault(WidgetSize.SMALL),
+                    b.getInt("pw_page"),
+                )
+            }
+        }
+
+        setContent {
+            CompositionLocalProvider(LocalPalette provides if (isSystemInDarkTheme()) DarkPalette else LightPalette) {
+                LauncherRoot(vm, ui, this)
+            }
+        }
+
+        lifecycleScope.launch {
+            snapshotFlow { ui.blurHome }.collect { setWindowBlur(it) }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pending?.let {
+            outState.putInt("pw_id", it.id)
+            outState.putString("pw_provider", it.provider)
+            outState.putString("pw_size", it.size.name)
+            outState.putInt("pw_page", it.page)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.widgets.startListening()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        defaultHomeState = Actions.isDefaultHome(this)
+        badgeAccessState = Badges.isAccessGranted(this)
+        if (badgeAccessState) {
+            runCatching { NotificationListenerService.requestRebind(ComponentName(this, BadgeListener::class.java)) }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.widgets.stopListening()
+        vm.flush()
+        ui.cancelDrag()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
+            val alreadyOnHome = hasWindowFocus() && !broughtToFront
+            ui.home(alreadyOnHome)
+        }
+    }
+
+    private fun setWindowBlur(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) return
+        try {
+            if (windowManager.isCrossWindowBlurEnabled) {
+                window.setBackgroundBlurRadius(if (on) (36 * resources.displayMetrics.density).toInt() else 0)
+            }
+        } catch (_: Exception) { }
+    }
+
+    // ---- LauncherHost ----
+
+    override val showDefaultHomeHint: Boolean get() = !defaultHomeState && !hintDismissed
+    override val isDefaultHome: Boolean get() = defaultHomeState
+    override val badgeAccess: Boolean get() = badgeAccessState
+
+    override fun launch(app: AppInfo, bounds: Rect?) {
+        if (Actions.launch(this, app, window.decorView, bounds)) {
+            vm.recordLaunch(app.key)
+            ui.searchOpen = false
+        }
+    }
+
+    override fun appInfo(app: AppInfo, bounds: Rect?) = Actions.appInfo(this, app, window.decorView, bounds)
+    override fun uninstall(app: AppInfo) = Actions.uninstall(this, app)
+    override fun startShortcut(s: ShortcutInfo, bounds: Rect?) = Actions.startShortcut(this, s, window.decorView, bounds)
+    override fun haptic() { window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+    override fun expandNotifications() = Actions.expandNotifications(this)
+    override fun requestDefaultHome() = Actions.requestDefaultHome(this)
+
+    override fun dismissDefaultHomeHint() {
+        hintDismissed = true
+        vm.prefs.seenDefaultHomeHint = true
+    }
+
+    override fun applyWallpaper(preset: Wallpapers.Preset) {
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.Default) {
+                runCatching {
+                    val dm = resources.displayMetrics
+                    val side = maxOf(dm.widthPixels, dm.heightPixels)
+                    val bmp = Wallpapers.render(preset, side, side)
+                    WallpaperManager.getInstance(this@MainActivity).setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                }.isSuccess
+            }
+            Toast.makeText(this@MainActivity, if (ok) "Wallpaper set" else "Couldn't set wallpaper", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun addWidget(info: AppWidgetProviderInfo, size: WidgetSize) {
+        val id = try { vm.widgets.allocate() } catch (e: Exception) {
+            Toast.makeText(this, "Can't add widgets right now", Toast.LENGTH_SHORT).show(); return
+        }
+        val page = ui.currentPage.coerceIn(0, ((vm.layout?.pages?.size ?: 1) - 1).coerceAtLeast(0))
+        pending = PendingWidget(id, info.provider.flattenToString(), size, page)
+        if (vm.widgets.bindIfAllowed(id, info)) {
+            configureOrAdd(id)
+        } else {
+            // Android asks the user to allow this app to create widgets.
+            val i = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, REQ_BIND)
+            } catch (_: Exception) {
+                cancelPending()
+            }
+        }
+    }
+
+    private fun configureOrAdd(id: Int) {
+        val info = vm.widgets.info(id)
+        if (info == null) { cancelPending(); return }
+        val optional = Build.VERSION.SDK_INT >= 28 &&
+            info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+        if (info.configure != null && !optional) {
+            try {
+                vm.widgets.host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIG, null)
+                return
+            } catch (_: Exception) {
+                // Some configure screens can't be started by a third-party launcher; add it unconfigured.
+            }
+        }
+        finishPending()
+    }
+
+    private fun finishPending() {
+        val p = pending ?: return
+        pending = null
+        vm.addWidget(p.id, p.provider, p.size, p.page)
+        ui.requestPage(p.page)
+    }
+
+    private fun cancelPending() {
+        pending?.let { vm.widgets.delete(it.id) }
+        pending = null
+    }
+
+    @Deprecated("Uses the platform result API, which the widget host's configure call requires")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_BIND -> {
+                val p = pending
+                if (resultCode == RESULT_OK && p != null) configureOrAdd(p.id) else cancelPending()
+            }
+            REQ_CONFIG -> if (resultCode == RESULT_OK) finishPending() else cancelPending()
+            Actions.REQ_ROLE -> defaultHomeState = Actions.isDefaultHome(this)
+        }
+    }
+
+    companion object {
+        private const val REQ_BIND = 11
+        private const val REQ_CONFIG = 12
+    }
+}

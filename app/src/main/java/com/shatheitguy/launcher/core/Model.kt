@@ -1,0 +1,73 @@
+package com.shatheitguy.launcher.core
+
+/**
+ * The home screen as plain data: no Android types, so it can be unit-tested and saved as JSON.
+ *
+ * Apps are identified by a stable [AppKey] string ("package/activity#userSerial").
+ * Pages are ordered lists; where each item lands on screen is worked out by [GridPacker].
+ */
+typealias AppKey = String
+
+enum class WidgetSize(val cols: Int, val rows: Int) {
+    SMALL(2, 2), MEDIUM(4, 2), LARGE(4, 4);
+}
+
+sealed interface HomeItem {
+    val id: String
+    val cols: Int get() = 1
+    val rows: Int get() = 1
+}
+
+data class AppItem(val key: AppKey) : HomeItem {
+    override val id: String get() = "a:$key"
+}
+
+data class FolderItem(val folderId: String, val name: String, val apps: List<AppKey>) : HomeItem {
+    override val id: String get() = "f:$folderId"
+}
+
+data class WidgetItem(val widgetId: Int, val provider: String, val size: WidgetSize) : HomeItem {
+    override val id: String get() = "w:$widgetId"
+    override val cols: Int get() = size.cols
+    override val rows: Int get() = size.rows
+}
+
+data class HomeLayout(
+    val pages: List<List<HomeItem>> = listOf(emptyList()),
+    val dock: List<HomeItem> = emptyList(),
+    /** Every app key this layout has ever seen, so a newly installed app can be told apart
+     *  from one the user removed from the Home Screen on purpose. */
+    val known: Set<AppKey> = emptySet(),
+) {
+    fun allItems(): Sequence<HomeItem> = pages.asSequence().flatten() + dock.asSequence()
+
+    /** Every app key placed anywhere: on a page, in the dock or inside a folder. */
+    fun placedApps(): Set<AppKey> = buildSet {
+        allItems().forEach {
+            when (it) {
+                is AppItem -> add(it.key)
+                is FolderItem -> addAll(it.apps)
+                is WidgetItem -> Unit
+            }
+        }
+    }
+
+    fun widgetIds(): Set<Int> = allItems().filterIsInstance<WidgetItem>().map { it.widgetId }.toSet()
+
+    fun find(id: String): HomeItem? = allItems().firstOrNull { it.id == id }
+
+    fun folder(folderId: String): FolderItem? =
+        allItems().filterIsInstance<FolderItem>().firstOrNull { it.folderId == folderId }
+}
+
+/** Where an item sits, or where it should go. */
+sealed interface Location {
+    data class Page(val page: Int, val index: Int) : Location
+    data class Dock(val index: Int) : Location
+    data class Folder(val folderId: String, val index: Int) : Location
+}
+
+/** The grid an app page is laid out on. */
+data class GridSize(val cols: Int, val rows: Int) {
+    val capacity: Int get() = cols * rows
+}

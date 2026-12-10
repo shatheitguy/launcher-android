@@ -1,0 +1,112 @@
+package com.shatheitguy.launcher.data
+
+import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
+import com.shatheitguy.launcher.core.AppKey
+import com.shatheitguy.launcher.core.HomeLayout
+import com.shatheitguy.launcher.core.LayoutJson
+import com.shatheitguy.launcher.core.UsageScore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+
+/** The Home Screen layout on disk. Writes are atomic, so a crash mid-save never corrupts it. */
+class LayoutStore(context: Context, private val scope: CoroutineScope) {
+    private val file = AtomicFile(File(context.filesDir, "home_layout.json"))
+    private var pending: Job? = null
+    @Volatile private var latest: HomeLayout? = null
+
+    fun load(): HomeLayout? = try {
+        if (!file.baseFile.exists()) null else LayoutJson.decode(String(file.readFully(), Charsets.UTF_8))
+    } catch (e: Exception) {
+        Log.w("LayoutStore", "could not read layout", e); null
+    }
+
+    /** Saves shortly after the last change; [flush] writes immediately (when the app goes to the background). */
+    fun save(layout: HomeLayout) {
+        latest = layout
+        pending?.cancel()
+        pending = scope.launch(Dispatchers.IO) {
+            delay(300)
+            write()
+        }
+    }
+
+    fun flush() {
+        pending?.cancel()
+        scope.launch(Dispatchers.IO) { write() }
+    }
+
+    @Synchronized private fun write() {
+        val l = latest ?: return
+        var out: java.io.FileOutputStream? = null
+        try {
+            out = file.startWrite()
+            out.write(LayoutJson.encode(l).toByteArray(Charsets.UTF_8))
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            Log.w("LayoutStore", "could not save layout", e)
+            out?.let { file.failWrite(it) }
+        }
+    }
+
+    fun clear() {
+        pending?.cancel()
+        latest = null
+        file.delete()
+    }
+}
+
+enum class SwipeDownAction { SEARCH, NOTIFICATIONS }
+
+/** Small settings and the launch history used for Suggestions and search order. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    private val _addNewToHome = MutableStateFlow(sp.getBoolean("add_new_to_home", true))
+    val addNewToHome: StateFlow<Boolean> = _addNewToHome
+    fun setAddNewToHome(v: Boolean) { sp.edit().putBoolean("add_new_to_home", v).apply(); _addNewToHome.value = v }
+
+    private val _swipeDown = MutableStateFlow(
+        runCatching { SwipeDownAction.valueOf(sp.getString("swipe_down", null) ?: "") }.getOrDefault(SwipeDownAction.SEARCH)
+    )
+    val swipeDown: StateFlow<SwipeDownAction> = _swipeDown
+    fun setSwipeDown(v: SwipeDownAction) { sp.edit().putString("swipe_down", v.name).apply(); _swipeDown.value = v }
+
+    private val _usage = MutableStateFlow(readUsage())
+    val usage: StateFlow<Map<AppKey, UsageScore.Entry>> = _usage
+
+    fun recordLaunch(key: AppKey, now: Long = System.currentTimeMillis()) {
+        val next = _usage.value.toMutableMap()
+        next[key] = UsageScore.recordLaunch(next[key], now)
+        // Keep the file small: forget apps whose score has faded to nothing.
+        val trimmed = next.filterValues { UsageScore.decayed(it, now) > 0.01 }
+        _usage.value = trimmed
+        val o = JSONObject()
+        trimmed.forEach { (k, e) -> o.put(k, "${e.score},${e.lastLaunch}") }
+        sp.edit().putString("usage", o.toString()).apply()
+    }
+
+    private fun readUsage(): Map<AppKey, UsageScore.Entry> = try {
+        val o = JSONObject(sp.getString("usage", "{}") ?: "{}")
+        o.keys().asSequence().mapNotNull { k ->
+            val parts = o.optString(k).split(',')
+            val s = parts.getOrNull(0)?.toDoubleOrNull()
+            val t = parts.getOrNull(1)?.toLongOrNull()
+            if (s == null || t == null) null else k to UsageScore.Entry(s, t)
+        }.toMap()
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    var seenDefaultHomeHint: Boolean
+        get() = sp.getBoolean("seen_default_hint", false)
+        set(v) { sp.edit().putBoolean("seen_default_hint", v).apply() }
+}

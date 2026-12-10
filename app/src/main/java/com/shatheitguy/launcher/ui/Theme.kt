@@ -1,0 +1,107 @@
+package com.shatheitguy.launcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shatheitguy.launcher.data.Squircle
+import kotlin.math.min
+
+/** The same continuous-corner squircle the icons are cut to, as a Compose shape. */
+object SquircleShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val s = min(size.width, size.height)
+        val pts = Squircle.points(s)
+        val dx = (size.width - s) / 2f
+        val dy = (size.height - s) / 2f
+        val path = Path().apply {
+            moveTo(pts[0] + dx, pts[1] + dy)
+            var i = 2
+            while (i < pts.size) { lineTo(pts[i] + dx, pts[i + 1] + dy); i += 2 }
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Rounded rectangle with smoothed corners, close to the "continuous" corners used across the design.
+ * Falls back to a plain rounded rect, which is visually near-identical at small radii.
+ */
+fun smoothRect(radius: Dp) = androidx.compose.foundation.shape.RoundedCornerShape(radius)
+
+data class Palette(
+    val dark: Boolean,
+    val glass: Color,
+    val glassStrong: Color,
+    val glassBorder: Color,
+    val menu: Color,
+    val menuText: Color,
+    val menuSecondary: Color,
+    val separator: Color,
+    val accent: Color,
+    val destructive: Color,
+)
+
+val LightPalette = Palette(
+    dark = false,
+    glass = Color.White.copy(alpha = 0.26f),
+    glassStrong = Color.White.copy(alpha = 0.42f),
+    glassBorder = Color.White.copy(alpha = 0.30f),
+    menu = Color(0xF2F4F4F6),
+    menuText = Color(0xFF111114),
+    menuSecondary = Color(0x99111114),
+    separator = Color(0x33111114),
+    accent = Color(0xFF0A7AFF),
+    destructive = Color(0xFFFF3B30),
+)
+
+val DarkPalette = Palette(
+    dark = true,
+    glass = Color.White.copy(alpha = 0.18f),
+    glassStrong = Color.White.copy(alpha = 0.26f),
+    glassBorder = Color.White.copy(alpha = 0.22f),
+    menu = Color(0xF0262629),
+    menuText = Color(0xFFF5F5F7),
+    menuSecondary = Color(0x99F5F5F7),
+    separator = Color(0x40FFFFFF),
+    accent = Color(0xFF3B9BFF),
+    destructive = Color(0xFFFF453A),
+)
+
+val LocalPalette = staticCompositionLocalOf { DarkPalette }
+
+object LauncherText {
+    private val shadow = Shadow(color = Color.Black.copy(alpha = 0.45f), blurRadius = 6f)
+
+    val iconLabel = TextStyle(color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp, shadow = shadow)
+    val tabletIconLabel = iconLabel.copy(fontSize = 13.sp)
+    val folderTitle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, shadow = shadow)
+    val groupLabel = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = shadow)
+    val sectionHeader = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+    val body = TextStyle(fontSize = 17.sp, letterSpacing = (-0.2).sp)
+    val small = TextStyle(fontSize = 13.sp)
+}
+
+@Composable
+@ReadOnlyComposable
+fun palette(): Palette = LocalPalette.current
+
+/** Frosted look for the dock, folders and cards: translucent fill plus a faint light edge. */
+fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier =
+    this.background(fill, shape).border(0.6.dp, border, shape)
