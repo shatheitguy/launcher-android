@@ -123,7 +123,12 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                 }
                 SwitcherCarousel(
                     vm, ui, host, recent!!,
-                    onClose = { pkg -> close(pkg); recent = recent!!.filter { it.pkg != pkg } },
+                    onClose = { pkg ->
+                        close(pkg)
+                        recent = recent!!.filter { it.pkg != pkg }
+                        // Closing the last card goes straight back to the Home Screen.
+                        if (recent!!.isEmpty()) ui.switcherOpen = false
+                    },
                     onClearAll = { recent!!.forEach { close(it.pkg) }; Snapshots.clearAll(context); recent = emptyList(); ui.switcherOpen = false },
                 )
             }

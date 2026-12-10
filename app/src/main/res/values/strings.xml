@@ -2,5 +2,5 @@
     <string name="app_name">Home</string>
     <string name="badges_service">Home badges</string>
     <string name="nav_gestures_label">Home gestures</string>
-    <string name="nav_gestures_description">Adds Home\'s own navigation gestures along the bottom edge: swipe up to go Home, swipe up and hold for recent apps, swipe sideways for the previous app. When you swipe away from an app, Home keeps a picture of its last screen for the App Switcher cards; pictures stay in memory on this device, are deleted when Home restarts and are never sent anywhere. Home never reads text or controls on screen.</string>
+    <string name="nav_gestures_description">Adds Home\'s own navigation gestures along the bottom edge: swipe up to go Home, swipe up and hold for recent apps, swipe sideways for the previous app. When you swipe away from an app, Home keeps a picture of its last screen for the App Switcher cards; pictures stay in memory on this device, are deleted when Home restarts and are never sent anywhere. Home also checks whether a keyboard is open, so the bar steps aside while you type; it never reads text or controls on screen.</string>
 </resources>

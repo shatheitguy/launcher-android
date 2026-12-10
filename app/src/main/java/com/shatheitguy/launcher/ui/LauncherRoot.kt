@@ -175,7 +175,11 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-    val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    // Home's own 3-button bar isn't a system navigation bar, so make room for it explicitly.
+    val bottomInset = maxOf(
+        with(density) { WindowInsets.navigationBars.getBottom(this).toDp() },
+        com.shatheitguy.launcher.nav.NavBar.heightDp.dp,
+    )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val spec = GridSpec.forScreen(maxWidth.value, maxHeight.value, config.smallestScreenWidthDp.toFloat())
@@ -691,7 +695,9 @@ private fun GhostContent(vm: LauncherViewModel, item: HomeItem, w: Dp, bitmap: I
         is AppItem -> IconImage(vm.repo.icons[item.key], w)
         is FolderItem -> FolderTile(item, vm.repo.icons, w)
         is WidgetItem -> if (item.builtin != null) {
-            BuiltinWidgetView(item.builtin!!, item.size, vm.weather.now.value, vm.weather.allowed.value, Modifier.fillMaxSize())
+            val weather by vm.weather.now.collectAsState()
+            val allowed by vm.weather.allowed.collectAsState()
+            BuiltinWidgetView(item.builtin!!, item.size, weather, allowed, Modifier.fillMaxSize())
         } else bitmap?.let {
             Image(it, null, Modifier.fillMaxSize())
         } ?: Box(Modifier.fillMaxSize().glass(smoothRect(22.dp), palette().glassStrong, palette().glassBorder))

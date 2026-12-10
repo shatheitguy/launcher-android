@@ -36,6 +36,8 @@ class NavGestureService : AccessibilityService() {
     /** The bottom overlay: the gesture strip, or Home's own button bar in 3-button mode. */
     private var strip: View? = null
     private var stripIsBar = false
+    private var stripLp: WindowManager.LayoutParams? = null
+    private var keyboardShown = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var frontPackage: String? = null
 
@@ -66,9 +68,30 @@ class NavGestureService : AccessibilityService() {
     private fun removeStrip() {
         strip?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
         strip = null
+        NavBar.heightDp = 0
+    }
+
+    /**
+     * While a keyboard is open the bar or strip would sit over its bottom row, so it steps aside
+     * (invisible, letting touches through) and comes back when the keyboard closes. Only the
+     * windows' types are looked at.
+     */
+    private fun updateForKeyboard() {
+        val v = strip ?: return
+        val lp = stripLp ?: return
+        val ime = runCatching { windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+            .getOrDefault(false)
+        if (ime == keyboardShown) return
+        keyboardShown = ime
+        v.visibility = if (ime) View.INVISIBLE else View.VISIBLE
+        lp.flags = if (ime) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
+        if (stripIsBar) NavBar.heightDp = if (ime) 0 else BAR_DP
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForKeyboard(); return }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
@@ -90,7 +113,7 @@ class NavGestureService : AccessibilityService() {
         val wm = getSystemService(WindowManager::class.java)
         // Gestures: about the height of the system's own gesture area, so a thumb starting a little
         // above the very edge still lands on it. Buttons: the usual navigation bar height.
-        val h = ((if (bar) 48 else 34) * resources.displayMetrics.density).toInt()
+        val h = ((if (bar) BAR_DP else 34) * resources.displayMetrics.density).toInt()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -107,7 +130,11 @@ class NavGestureService : AccessibilityService() {
         val v: View = if (bar) ButtonBarView(this) else StripView(this).also { it.showHandle = frontPackage != packageName }
         wm.addView(v, lp)
         strip = v
+        stripLp = lp
         stripIsBar = bar
+        keyboardShown = false
+        updateForKeyboard()
+        NavBar.heightDp = if (bar) BAR_DP else 0
     }
 
     /**
@@ -124,8 +151,13 @@ class NavGestureService : AccessibilityService() {
      * swipe begins, so it's usually finished by the time the finger lifts.
      */
     private fun startCapture() {
+        if (Build.VERSION.SDK_INT >= 30) startCaptureApi30()
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private fun startCaptureApi30() {
         val pkg = frontPackage
-        if (capturing || Build.VERSION.SDK_INT < 30 || pkg == null || pkg == packageName) return
+        if (capturing || pkg == null || pkg == packageName) return
         capturing = true
         val main = android.os.Handler(mainLooper)
         val done = {
@@ -343,6 +375,7 @@ class NavGestureService : AccessibilityService() {
     }
 
     companion object {
+        const val BAR_DP = 48
         private const val HAPTIC_FEEDBACK_ENABLED_CONSTANT = android.view.HapticFeedbackConstants.LONG_PRESS
 
         fun isEnabled(context: Context): Boolean {

@@ -292,7 +292,7 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                 val navMode = remember(ui.resumeCount) { Actions.navigationMode(context) }
                 Group(
                     "Navigation",
-                    footer = "Home gestures: swipe up from the bottom edge to go Home, swipe up and hold for recent apps, swipe sideways for the previous app. Turn them on in Accessibility (Installed apps → Home gestures). Back stays Android's edge swipe. Choose gestures or buttons in Android's navigation settings.",
+                    footer = "Home handles navigation itself; turn Home gestures on in Accessibility (Installed apps → Home gestures). With gestures: swipe up from the bottom edge to go Home, swipe up and hold for recent apps, swipe sideways for the previous app, and swipe in from a side edge to go back. With buttons: Home shows Back, Home and Recents along the bottom, and pressing Home twice also opens recent apps. Choose gestures or buttons in Android's navigation settings.",
                 ) {
                     val gesturesOn = remember(ui.resumeCount) { com.shatheitguy.launcher.nav.NavGestureService.isEnabled(context) }
                     Row("Home gestures", value = if (gesturesOn) "On" else "Turn On…", accent = !gesturesOn) {
