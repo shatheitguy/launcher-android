@@ -415,7 +415,10 @@ class NavGestureService : AccessibilityService() {
 
     companion object {
         const val BAR_DP = 48
-        private const val HAPTIC_FEEDBACK_ENABLED_CONSTANT = android.view.HapticFeedbackConstants.LONG_PRESS
+        /** A light tick when swipe-and-pause opens Recent apps, like iPhone's soft tap; not a long buzz. */
+        private val HAPTIC_FEEDBACK_ENABLED_CONSTANT =
+            if (Build.VERSION.SDK_INT >= 34) android.view.HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+            else android.view.HapticFeedbackConstants.CLOCK_TICK
 
         fun isEnabled(context: Context): Boolean {
             val me = ComponentName(context, NavGestureService::class.java).flattenToString()

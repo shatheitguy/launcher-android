@@ -49,6 +49,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -194,29 +195,33 @@ private fun SwitcherCard(
                 val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    // Decide the direction first: mostly sideways belongs to the carousel (left
-                    // untouched so it scrolls), mostly upward or downward moves this card.
+                    // The card looks at touches before the tap target inside it and before the
+                    // carousel, and claims the gesture the moment it's clearly vertical.
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var total = androidx.compose.ui.geometry.Offset.Zero
                     var mine = false
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
                         val c = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                        if (!c.pressed || c.isConsumed) return@awaitEachGesture
+                        if (!c.pressed) return@awaitEachGesture
                         total += c.positionChange()
-                        if (total.getDistance() > slop) {
-                            mine = kotlin.math.abs(total.y) > kotlin.math.abs(total.x) * 1.2f
-                            break
-                        }
+                        val ax = kotlin.math.abs(total.x)
+                        val ay = kotlin.math.abs(total.y)
+                        if (ay > slop * 0.6f && ay > ax * 1.1f) { mine = true; c.consume(); break }
+                        if (ax > slop) break
                     }
                     if (!mine) return@awaitEachGesture
                     settling?.cancel()
                     tracker.resetTracking()
                     tracker.addPosition(down.uptimeMillis, down.position)
-                    val ok = verticalDrag(down.id) { c ->
-                        c.consume()
+                    var ok = false
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) { ok = true; c.consume(); break }
                         tracker.addPosition(c.uptimeMillis, c.position)
                         val dy = c.positionChange().y
+                        c.consume()
                         // Up moves 1:1; down resists, like pulling against a rubber band.
                         val next = lift + if (lift + dy > 0f) dy * 0.25f else dy
                         lift = next.coerceAtMost(hPx * 0.08f)
