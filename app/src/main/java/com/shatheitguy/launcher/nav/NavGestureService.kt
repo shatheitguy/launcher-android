@@ -85,35 +85,59 @@ class NavGestureService : AccessibilityService() {
      * Goes Home with Home's own close animation (the app shrinks away, Home settles in). The
      * system's animation for this expects the tablet's built-in launcher, so it's not used.
      */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** A snapshot under way for the app in front; actions wait briefly for it, then go regardless. */
+    private var capturing = false
+    private val afterCapture = ArrayList<() -> Unit>()
+
     /**
-     * Keeps a picture of the app in front for its App Switcher card, then runs [then]. Gives up
-     * after a moment so a slow or refused screenshot never delays the gesture.
+     * Starts taking a picture of the app in front for its App Switcher card. Called as soon as a
+     * swipe begins, so it's usually finished by the time the finger lifts.
      */
-    private fun captureFront(then: () -> Unit) {
+    private fun startCapture() {
         val pkg = frontPackage
-        if (Build.VERSION.SDK_INT < 30 || pkg == null || pkg == packageName) { then(); return }
-        var done = false
-        val finish = { if (!done) { done = true; then() } }
-        strip?.postDelayed({ finish() }, 220)
+        if (capturing || Build.VERSION.SDK_INT < 30 || pkg == null || pkg == packageName) return
+        capturing = true
+        val main = android.os.Handler(mainLooper)
+        val done = {
+            main.post {
+                capturing = false
+                val waiting = afterCapture.toList()
+                afterCapture.clear()
+                waiting.forEach { it() }
+            }
+        }
         runCatching {
-            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, worker, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
+                    // Off the main thread: copying and shrinking a full-screen picture takes a few ms.
                     runCatching {
                         val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                         if (hw != null) {
-                            val w = hw.width / 3
-                            val h = hw.height / 3
-                            val small = Bitmap.createScaledBitmap(hw.copy(Bitmap.Config.ARGB_8888, false), w, h, true)
+                            val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
                             hw.recycle()
-                            Snapshots.shots[pkg] = small.asImageBitmap()
+                            val small = Bitmap.createScaledBitmap(soft, soft.width / 3, soft.height / 3, true)
+                            soft.recycle()
+                            val image = small.asImageBitmap()
+                            main.post { Snapshots.shots[pkg] = image }
                         }
                     }
                     result.hardwareBuffer.close()
-                    finish()
+                    done()
                 }
-                override fun onFailure(errorCode: Int) = finish()
+                override fun onFailure(errorCode: Int) { done() }
             })
-        }.onFailure { finish() }
+        }.onFailure { capturing = false }
+    }
+
+    /** Runs [then] once the snapshot (if one is under way) is in, waiting at most a moment. */
+    private fun captureFront(then: () -> Unit) {
+        startCapture()
+        if (!capturing) { then(); return }
+        var ran = false
+        val once = { if (!ran) { ran = true; then() } }
+        afterCapture += once
+        strip?.postDelayed({ afterCapture.remove(once); once() }, 90)
     }
 
     private fun goHome() = captureFront { goHomeNow() }
@@ -207,6 +231,8 @@ class NavGestureService : AccessibilityService() {
                         armed = true
                         postDelayed(check, 40)
                     }
+                    // Picture the app while the finger is still moving, so lifting acts at once.
+                    if (up > 16 * d || abs(e.rawX - x0) > 24 * d) startCapture()
                 }
                 MotionEvent.ACTION_UP -> {
                     removeCallbacks(check)

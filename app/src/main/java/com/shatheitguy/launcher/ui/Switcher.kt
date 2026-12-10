@@ -116,10 +116,16 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
             }
             recent == null -> Unit
             recent!!.isEmpty() -> BasicText("No recent apps", style = title)
-            else -> SwitcherCarousel(vm, ui, host, recent!!) { pkg ->
-                Snapshots.dismiss(pkg)
-                runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
-                recent = recent!!.filter { it.pkg != pkg }
+            else -> {
+                fun close(pkg: String) {
+                    Snapshots.dismiss(context, pkg)
+                    runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
+                }
+                SwitcherCarousel(
+                    vm, ui, host, recent!!,
+                    onClose = { pkg -> close(pkg); recent = recent!!.filter { it.pkg != pkg } },
+                    onClearAll = { recent!!.forEach { close(it.pkg) }; Snapshots.clearAll(context); recent = emptyList(); ui.switcherOpen = false },
+                )
             }
         }
     }
@@ -130,7 +136,10 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
  * its icon and name above. Tap a card to open the app; swipe it up to close it.
  */
 @Composable
-private fun SwitcherCarousel(vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>, onClose: (String) -> Unit) {
+private fun SwitcherCarousel(
+    vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>,
+    onClose: (String) -> Unit, onClearAll: () -> Unit,
+) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardH = maxHeight * 0.60f
         val cardW = cardH * (maxWidth / maxHeight)
@@ -142,6 +151,21 @@ private fun SwitcherCarousel(vm: LauncherViewModel, ui: UiState, host: LauncherH
         ) {
             items(apps, key = { it.key }) { app ->
                 SwitcherCard(vm, ui, host, app, cardW, cardH, Modifier.animateItem()) { onClose(app.pkg) }
+            }
+            item(key = "clear-all") {
+                val p = palette()
+                val shape = RoundedCornerShape(50)
+                BasicText(
+                    "Clear all",
+                    Modifier
+                        .animateItem()
+                        .padding(start = 8.dp, end = 24.dp)
+                        .background(Color.Black.copy(alpha = if (p.dark) 0.30f else 0.12f), shape)
+                        .glass(shape, p.glass, p.glassBorder)
+                        .clickable(onClick = onClearAll)
+                        .padding(horizontal = 26.dp, vertical = 14.dp),
+                    style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                )
             }
         }
     }

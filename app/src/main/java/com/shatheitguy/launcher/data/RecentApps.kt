@@ -33,6 +33,7 @@ object RecentApps {
     /** Packages of recently used apps, newest first, leaving out home screens and Home itself. */
     fun recentPackages(context: Context, max: Int = 16): List<String> {
         if (!hasAccess(context)) return emptyList()
+        Snapshots.load(context)
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
         val now = System.currentTimeMillis()
         val events = usm.queryEvents(now - 3L * 24 * 60 * 60 * 1000, now)
@@ -42,7 +43,7 @@ object RecentApps {
         val resumed = if (Build.VERSION.SDK_INT >= 29) UsageEvents.Event.ACTIVITY_RESUMED else UsageEvents.Event.MOVE_TO_FOREGROUND
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == resumed) out += e.packageName to e.timeStamp
+            if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt) out += e.packageName to e.timeStamp
         }
         return RecentOrder.of(out, homePackages(context) + context.packageName, max, Snapshots.dismissed)
     }
