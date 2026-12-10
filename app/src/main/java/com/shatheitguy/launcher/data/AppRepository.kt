@@ -212,6 +212,12 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
 
     fun find(key: AppKey): AppInfo? = _apps.value.firstOrNull { it.key == key }
 
+    /** Apps doing an everyday job (Phone, Camera, Calendar…), in a stable order: they stay single icons. */
+    fun everydayApps(list: List<AppInfo>): List<AppKey> =
+        list.mapNotNull { a -> RoleMatcher.roleFor(a.pkg, a.label, roleDefaults)?.let { it to a.key } }
+            .sortedBy { it.first.ordinal }
+            .map { it.second }
+
     /** Which package handles each common job on this device, for the built-in icon set. */
     private fun resolveRoleDefaults(): Map<IconRole, String> {
         val pm = context.packageManager

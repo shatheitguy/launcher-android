@@ -264,6 +264,8 @@ fun SettingsSheet(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
                 Group("Layout") {
                     Row("Add a widget", value = "", accent = true) { ui.settingsOpen = false; ui.widgetPicker = true }
                     Divider()
+                    Row("Group apps into folders…", value = "", accent = true) { ui.alert = AlertState.ArrangeByCategory }
+                    Divider()
                     Row("Reset Home Screen…", value = "", destructive = true) { ui.alert = AlertState.ResetLayout }
                 }
             }

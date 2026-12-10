@@ -92,16 +92,50 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         if (!repo.loaded.value) return
         val keys = apps.map { it.key }
         val current = layout ?: store.load()
-        val next = if (current == null) {
-            DefaultLayoutBuilder.build(apps.map { it.facts }, repo.preferredDockPackages(), s.grid, s.dockCapacity)
-        } else {
-            LayoutOps.reconcile(current, keys, prefs.addNewToHome.value, s.grid, s.dockCapacity)
+        val next = when {
+            current == null -> groupedLayout(s, defaultDock(), emptyList())
+            // One-time move to the iOS-style arrangement for layouts made before it existed.
+            !prefs.groupedByCategory -> groupedLayout(
+                s,
+                current.dock.filterIsInstance<com.shatheitguy.launcher.core.AppItem>().map { it.key }.ifEmpty { defaultDock() },
+                current.allItems().filterIsInstance<WidgetItem>().toList(),
+            )
+            else -> LayoutOps.reconcile(current, keys, prefs.addNewToHome.value, s.grid, s.dockCapacity)
         }
+        prefs.groupedByCategory = true
         commit(next)
         if (!orphanCheckDone) {
             orphanCheckDone = true
             widgets.deleteOrphans(next.widgetIds())
         }
+    }
+
+    private fun defaultDock(): List<AppKey> {
+        val byPkg = apps.groupBy { it.pkg }
+        return repo.preferredDockPackages().distinct().mapNotNull { byPkg[it]?.firstOrNull()?.key }
+    }
+
+    /** Everyday apps as single icons, every other app in a category folder, like a fresh iOS Home Screen. */
+    private fun groupedLayout(s: GridSpec, dock: List<AppKey>, widgets: List<WidgetItem>): HomeLayout =
+        com.shatheitguy.launcher.core.CategoryLayoutBuilder.build(
+            apps = apps.map { it.facts },
+            dock = dock,
+            standalone = repo.everydayApps(apps),
+            widgets = widgets,
+            grid = s.grid,
+            dockCapacity = s.dockCapacity,
+            newFolderId = { UUID.randomUUID().toString().take(8) },
+        )
+
+    /** Re-groups the Home Screen into category folders, keeping the dock and widgets. */
+    fun arrangeByCategory() {
+        val s = spec ?: return
+        val l = layout ?: return
+        commit(groupedLayout(
+            s,
+            l.dock.filterIsInstance<com.shatheitguy.launcher.core.AppItem>().map { it.key },
+            l.allItems().filterIsInstance<WidgetItem>().toList(),
+        ))
     }
 
     private fun commit(next: HomeLayout) {
@@ -174,7 +208,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         val s = spec ?: return
         layout?.widgetIds()?.forEach { widgets.delete(it) }
         store.clear()
-        commit(DefaultLayoutBuilder.build(apps.map { it.facts }, repo.preferredDockPackages(), s.grid, s.dockCapacity))
+        commit(groupedLayout(s, defaultDock(), emptyList()))
     }
 
     override fun onCleared() {

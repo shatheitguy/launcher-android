@@ -67,3 +67,37 @@ object WidgetSizing {
         else -> WidgetSize.LARGE
     }
 }
+
+/**
+ * An iOS-style Home Screen: the dock, then the everyday apps as single icons on the first page,
+ * then every other app in a folder named after its category. A category with a single app keeps
+ * that app as a plain icon. Widgets stay at the top of the first page.
+ */
+object CategoryLayoutBuilder {
+    fun folderName(cat: LibraryCategory): String = cat.title.substringBefore(" &")
+
+    fun build(
+        apps: List<AppFacts>,
+        dock: List<AppKey>,
+        standalone: List<AppKey>,
+        widgets: List<WidgetItem>,
+        grid: GridSize,
+        dockCapacity: Int,
+        newFolderId: (LibraryCategory) -> String = { "cat-" + it.name.lowercase() },
+    ): HomeLayout {
+        val installed = apps.associateBy { it.key }
+        val dockKeys = dock.filter { it in installed }.distinct().take(dockCapacity)
+        val singles = standalone.filter { it in installed && it !in dockKeys }.distinct()
+        val rest = apps.filter { it.key !in dockKeys && it.key !in singles }
+        val byCat = rest.groupBy { Categorizer.categorize(it.pkg, it.label, it.androidCategory) }
+        val grouped = ArrayList<HomeItem>()
+        for (cat in LibraryCategory.entries) {
+            val list = byCat[cat] ?: continue
+            val keys = list.sortedBy { SearchRanker.normalize(it.label) }.map { it.key }
+            grouped += if (keys.size == 1) AppItem(keys[0]) else FolderItem(newFolderId(cat), folderName(cat), keys)
+        }
+        val items = widgets + singles.map(::AppItem) + grouped
+        val raw = HomeLayout(pages = listOf(items), dock = dockKeys.map(::AppItem), known = installed.keys)
+        return LayoutOps.normalize(raw, grid, dockCapacity)
+    }
+}

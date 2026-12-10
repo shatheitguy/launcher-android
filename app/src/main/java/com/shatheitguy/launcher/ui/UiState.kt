@@ -65,6 +65,7 @@ data class MenuState(val item: HomeItem, val bounds: Rect, val source: MenuSourc
 sealed interface AlertState {
     data class RemoveApp(val item: AppItem, val inFolder: Boolean, val onHome: Boolean) : AlertState
     data object ResetLayout : AlertState
+    data object ArrangeByCategory : AlertState
 }
 
 class DragSession(

@@ -114,6 +114,11 @@ class Prefs(context: Context) {
         emptyMap()
     }
 
+    /** Set once the Home Screen has been arranged into category folders, so it only happens by itself once. */
+    var groupedByCategory: Boolean
+        get() = sp.getBoolean("grouped_by_category", false)
+        set(v) { sp.edit().putBoolean("grouped_by_category", v).apply() }
+
     var seenDefaultHomeHint: Boolean
         get() = sp.getBoolean("seen_default_hint", false)
         set(v) { sp.edit().putBoolean("seen_default_hint", v).apply() }

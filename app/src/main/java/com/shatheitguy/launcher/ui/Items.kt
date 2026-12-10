@@ -267,8 +267,8 @@ fun FolderTile(folder: FolderItem, icons: Map<AppKey, ImageBitmap>, size: Dp, hi
             .clip(SquircleShape)
             .background(if (highlighted) p.glassStrong else p.glass)
     ) {
-        val mini = size * 0.215f
-        val gap = size * 0.055f
+        val mini = size * 0.235f
+        val gap = size * 0.05f
         val pad = (size - mini * 3 - gap * 2) / 2
         folder.apps.take(9).forEachIndexed { i, key ->
             val c = i % 3

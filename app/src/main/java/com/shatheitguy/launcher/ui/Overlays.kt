@@ -483,9 +483,17 @@ fun AlertOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
                         buttons = buttons,
                     )
                 }
+                AlertState.ArrangeByCategory -> IosAlert(
+                    title = "Group apps into folders?",
+                    message = "Everyday apps stay as icons; every other app goes into a folder for its category. Your dock and widgets stay.",
+                    buttons = listOf(
+                        Triple("Group Apps", false, true) to { ui.alert = null; ui.settingsOpen = false; vm.arrangeByCategory() },
+                        Triple("Cancel", false, false) to { ui.alert = null },
+                    ),
+                )
                 AlertState.ResetLayout -> IosAlert(
                     title = "Reset Home Screen?",
-                    message = "Your Home Screen goes back to the starting layout. Folders and widgets are removed; apps stay in the App Library.",
+                    message = "Your Home Screen goes back to the starting layout, with apps grouped into folders. Widgets are removed; apps stay in the App Library.",
                     buttons = listOf(
                         Triple("Reset", true, false) to { ui.alert = null; ui.settingsOpen = false; vm.resetLayout() },
                         Triple("Cancel", false, true) to { ui.alert = null },
