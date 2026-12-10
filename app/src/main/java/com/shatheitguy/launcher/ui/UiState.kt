@@ -161,6 +161,9 @@ class UiState(val vm: LauncherViewModel) {
     /** Package Recent apps was opened from (its picture zooms into its card), or null. */
     var switcherFrom by mutableStateOf<String?>(null)
 
+    /** The App Library page is showing: the wallpaper blurs behind it, as on iOS. */
+    var onLibrary by mutableStateOf(false)
+
     /** The Home Screen pager is moving (swiped or flipped during a drag). */
     var pageScrolling by mutableStateOf(false)
 

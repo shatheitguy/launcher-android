@@ -94,7 +94,9 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
     }
     val hPad = if (m.isTablet) m.screenW * 0.08f else 20.dp
 
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))) {
+    // Darker than the Home Screen, so the wallpaper's own text and pictures stay in the background
+    // (they're also blurred where Android allows it).
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f))) {
         // In edit mode the + and Done buttons sit at the top; the search field moves down under them.
         val editShift by androidx.compose.animation.core.animateDpAsState(if (ui.jiggle) 44.dp else 0.dp, label = "editShift")
         Column(Modifier.fillMaxSize().padding(top = m.topInset + 10.dp + editShift)) {

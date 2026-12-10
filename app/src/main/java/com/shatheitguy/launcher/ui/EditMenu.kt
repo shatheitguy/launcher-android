@@ -98,17 +98,16 @@ fun EditMenu(ui: UiState, m: Metrics) {
         modifier = Modifier.padding(top = ((m.topInset - 32.dp) / 2 + 2.dp).coerceAtLeast(4.dp) + 40.dp, start = 14.dp),
     ) {
         Column(
-            Modifier.width(250.dp).clip(RoundedCornerShape(14.dp)).background(p.menu),
+            Modifier.width(214.dp).clip(RoundedCornerShape(22.dp))
+                .background(if (p.dark) Color(0xE6252527) else Color(0xEBF6F6F8))
+                .padding(vertical = 6.dp),
         ) {
             fun go(action: () -> Unit) { ui.editMenu = false; action() }
             MenuItem("Add Widget", Icons.Filled.Add) { go { ui.widgetPicker = true } }
-            MenuLine()
             MenuItem("Customize", Icons.Filled.Face) { go { ui.settingsPage = SettingsPage.ICONS; ui.settingsOpen = true } }
-            MenuLine()
             MenuItem("Edit Wallpaper", Icons.Filled.Star) { go { ui.settingsPage = SettingsPage.WALLPAPER; ui.settingsOpen = true } }
-            MenuLine()
             MenuItem("Edit Pages", Icons.Filled.List) { go { ui.editPages = true } }
-            Box(Modifier.fillMaxWidth().height(8.dp).background(p.separator.copy(alpha = 0.5f)))
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().height(0.5.dp).background(p.separator))
             MenuItem("Settings", Icons.Filled.Settings) { go { ui.settingsPage = SettingsPage.MAIN; ui.settingsOpen = true } }
         }
     }
@@ -120,12 +119,15 @@ private fun remember0() = androidx.compose.runtime.remember { MutableInteraction
 @Composable
 private fun MenuItem(title: String, icon: ImageVector, onClick: () -> Unit) {
     val p = palette()
+    // iOS 26 menus: symbol first, then the label; compact rows.
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 17.sp), modifier = Modifier.weight(1f))
-        Icon(icon, null, tint = p.menuText, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = p.menuText, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        BasicText(title, style = TextStyle(fontFamily = Inter, color = p.menuText, fontSize = 15.sp))
     }
 }
 

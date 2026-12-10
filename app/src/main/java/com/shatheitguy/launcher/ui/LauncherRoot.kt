@@ -228,6 +228,11 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         LaunchedEffect(pagerState) {
             snapshotFlow { pagerState.currentPage }.collect { ui.currentPage = it; vm.savedPage = it }
         }
+        LaunchedEffect(pagerState, homePages) {
+            // Blur as soon as the App Library is more than halfway in.
+            snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction > homePages - 0.5f }
+                .collect { ui.onLibrary = it }
+        }
         LaunchedEffect(pagerState) {
             snapshotFlow { pagerState.isScrollInProgress }.collect { ui.pageScrolling = it }
         }

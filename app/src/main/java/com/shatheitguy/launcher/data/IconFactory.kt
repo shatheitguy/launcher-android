@@ -86,54 +86,10 @@ class IconFactory(private val context: Context) {
         val fg = icon.foreground?.let { d ->
             Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { b -> d.setBounds(l, l, r, r); d.draw(Canvas(b)) }
         }
-        val disc = fg?.let { roundLogo(it) }
-        if (disc != null) {
-            // A round logo on a white tile (Facebook's style on Android): fill the tile with the
-            // logo's colour and enlarge the logo so it reads like a full-colour iOS icon.
-            canvas.drawColor(disc.first)
-            val k = (size * 0.74f / disc.second).coerceIn(1f, 2.2f)
-            canvas.save()
-            canvas.scale(k, k, size / 2f, size / 2f)
-            canvas.drawBitmap(fg, 0f, 0f, paint)
-            canvas.restore()
-        } else {
-            icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
-            fg?.let { canvas.drawBitmap(it, 0f, 0f, paint) }
-        }
+        // Icons keep their own design: background, then logo, nothing enlarged or recoloured here.
+        icon.background?.let { it.setBounds(l, l, r, r); it.draw(canvas) } ?: canvas.drawColor(Color.WHITE)
+        fg?.let { canvas.drawBitmap(it, 0f, 0f, paint) }
         fg?.recycle()
-    }
-
-    /**
-     * A foreground that is one solid-coloured disc (with the logo cut into it) and nothing around
-     * it. Returns the disc's colour and radius in pixels, or null.
-     */
-    private fun roundLogo(fg: Bitmap): Pair<Int, Float>? {
-        val n = fg.width
-        val c = n / 2f
-        fun ring(rad: Float): List<Int> = (0 until 72).map { a ->
-            val t = a * Math.PI * 2 / 72
-            val x = (c + rad * cos(t)).toInt().coerceIn(0, n - 1)
-            val y = (c + rad * sin(t)).toInt().coerceIn(0, n - 1)
-            fg.getPixel(x, y)
-        }
-        var best: Pair<Int, Float>? = null
-        var rad = n * 0.47f
-        while (rad >= n * 0.26f) {
-            val px = ring(rad)
-            val opaque = px.filter { Color.alpha(it) > 230 }
-            if (opaque.size >= 66) {
-                val col = median(opaque)
-                val same = opaque.count { dist(it, col) < 40 }
-                if (same >= 64 && saturation(col) > 0.35f) {
-                    // Just outside must be empty, or it's a full-bleed foreground, not a disc.
-                    val out = ring((rad + n * 0.035f).coerceAtMost(n * 0.495f))
-                    if (out.count { Color.alpha(it) < 40 } >= 60) best = col to rad
-                    break
-                }
-            }
-            rad -= n * 0.01f
-        }
-        return best
     }
 
     /**

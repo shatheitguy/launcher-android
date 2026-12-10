@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         }
 
         lifecycleScope.launch {
-            snapshotFlow { ui.blurHome }.collect { setWindowBlur(it) }
+            snapshotFlow { ui.blurHome || ui.onLibrary }.collect { setWindowBlur(it) }
         }
         lifecycleScope.launch {
             // Edit mode: the + and Done buttons take the status bar's place, as on iOS.
