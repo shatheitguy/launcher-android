@@ -5,6 +5,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -85,6 +89,8 @@ import com.shatheitguy.launcher.core.GridPacker
 import com.shatheitguy.launcher.core.GridSpec
 import com.shatheitguy.launcher.core.HomeItem
 import com.shatheitguy.launcher.core.WidgetItem
+import com.shatheitguy.launcher.core.builtin
+import androidx.compose.runtime.collectAsState
 import com.shatheitguy.launcher.data.SwipeDownAction
 import kotlinx.coroutines.delay
 import kotlin.math.min
@@ -208,8 +214,20 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
 
         val jiggleTime: State<Float>? = if (ui.jiggle) {
             val t = rememberInfiniteTransition(label = "jiggle")
-            t.animateFloat(0f, 1f, infiniteRepeatable(tween(300, easing = LinearEasing), RepeatMode.Restart), label = "t")
+            t.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart), label = "t")
         } else null
+
+        // Coming back from an app: the Home Screen settles in from slightly enlarged, like iOS.
+        val zoom = remember { Animatable(1f) }
+        LaunchedEffect(ui.returnCount) {
+            if (ui.returnCount > 0) {
+                zoom.snapTo(1.14f)
+                zoom.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 300f))
+            }
+        }
+        // Opening an app: the Home Screen pushes back as the app grows out of its icon.
+        val launchPush by animateFloatAsState(if (ui.launching) 1.08f else 1f, spring(dampingRatio = 0.9f, stiffness = 500f), label = "push")
+        LaunchedEffect(ui.launching) { if (ui.launching) { delay(450); ui.launching = false } }
 
         val blur by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, tween(260), label = "blur")
         val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, tween(260), label = "dim")
@@ -240,12 +258,21 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val s = zoom.value * launchPush
+                        scaleX = s; scaleY = s
+                        alpha = (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f)
+                    }
                     .then(if (blur > 0.5.dp && Build.VERSION.SDK_INT >= 31) Modifier.blur(blur) else Modifier)
             ) {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1,
+                    flingBehavior = PagerDefaults.flingBehavior(
+                        state = pagerState,
+                        snapAnimationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    ),
                     key = { if (it < homePages) "p$it" else if (dragging) "blank" else "library" },
                 ) { page ->
                     when {
@@ -370,6 +397,8 @@ fun HomeItemView(
     val iconPx = with(density) { m.icon.toPx() }
     val cellMod = Modifier
         .alpha(if (hidden) 0f else 1f)
+    var pressed by remember { mutableStateOf(false) }
+    val onPress: (Boolean) -> Unit = { pressed = it && !jiggle }
 
     when (item) {
         is AppItem -> {
@@ -380,6 +409,7 @@ fun HomeItemView(
                     .height(m.cellH)
                     .launcherPress(
                         ui, jiggle, haptic, { coords.value },
+                        onPress = onPress,
                         onTap = { local ->
                             if (jiggle) {
                                 if (minusHit(local, iconLeftPx, iconTopPx, iconPx)) {
@@ -406,6 +436,7 @@ fun HomeItemView(
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop).jiggle(jiggle, jiggleTime, seed),
                     iconModifier = Modifier.trackCoords(coords),
+                    pressed = pressed,
                 )
             }
         }
@@ -416,6 +447,7 @@ fun HomeItemView(
                     .height(m.cellH)
                     .launcherPress(
                         ui, jiggle, haptic, { coords.value },
+                        onPress = onPress,
                         onTap = { ui.openFolder(item, coords.value?.boundsInRootSafe()) },
                         onLongPress = { b -> ui.menu = MenuState(item, b, source) },
                         onDragStart = { pos, b -> ui.startDrag(item, pos, b, fromLibrary = false) },
@@ -433,6 +465,7 @@ fun HomeItemView(
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop).jiggle(jiggle, jiggleTime, seed),
                     iconModifier = Modifier.trackCoords(coords),
+                    pressed = pressed,
                 )
             }
         }
@@ -441,6 +474,7 @@ fun HomeItemView(
             val w = m.cellW * item.cols - insetX * 2
             val h = m.cellH * (item.rows - 1) + m.icon
             val viewRef = rememberViewRef()
+            val kind = item.builtin
             Box(
                 cellMod
                     .padding(start = insetX, top = m.iconTop)
@@ -449,10 +483,13 @@ fun HomeItemView(
                     .trackCoords(coords)
                     .launcherPress(
                         ui, jiggle, haptic, { coords.value },
-                        consumeTap = jiggle,
+                        consumeTap = jiggle || kind != null,
+                        onPress = onPress,
                         onTap = { local ->
                             if (jiggle && local.x < 28.dp.value * density.density && local.y < 28.dp.value * density.density) {
                                 vm.removeFromHome(item.id)
+                            } else if (!jiggle && kind != null) {
+                                host.openBuiltinWidget(kind, coords.value?.boundsInRootSafe())
                             }
                         },
                         onLongPress = { b -> ui.menu = MenuState(item, b, source) },
@@ -460,7 +497,13 @@ fun HomeItemView(
                     )
                     .jiggle(jiggle, jiggleTime, seed)
             ) {
-                HostedWidget(vm.widgets, item, w.value, h.value, interactive = !jiggle, onView = { viewRef.view = it }, modifier = Modifier.fillMaxSize())
+                if (kind != null) {
+                    val weather by vm.weather.now.collectAsState()
+                    val allowed by vm.weather.allowed.collectAsState()
+                    BuiltinWidgetView(kind, item.size, weather, allowed, Modifier.fillMaxSize().pressDim(pressed))
+                } else {
+                    HostedWidget(vm.widgets, item, w.value, h.value, interactive = !jiggle, onView = { viewRef.view = it }, modifier = Modifier.fillMaxSize())
+                }
                 if (jiggle) MinusButton(m.icon, Modifier.offset(x = (-7).dp, y = (-7).dp))
             }
         }
@@ -530,7 +573,7 @@ private fun PageIndicator(ui: UiState, m: Metrics, pager: PagerState, homePages:
         AnimatedVisibility(visible = !showDots, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
             Row(
                 Modifier
-                    .background(p.glass, CircleShape)
+                    .glass(CircleShape, p.glass, p.glassBorder)
                     .clickable(remember { MutableInteractionSource() }, null) { ui.searchOpen = true }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -572,7 +615,7 @@ fun Pill(onClick: () -> Unit, content: @Composable () -> Unit) {
         Modifier
             .height(32.dp)
             .widthIn(min = 32.dp)
-            .background(palette().glassStrong, CircleShape)
+            .glass(CircleShape, palette().glassStrong, palette().glassBorder)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -628,9 +671,11 @@ private fun DragGhost(vm: LauncherViewModel, ui: UiState, m: Metrics) {
         when (val item = s.item) {
             is AppItem -> IconImage(vm.repo.icons[item.key], w)
             is FolderItem -> FolderTile(item, vm.repo.icons, w)
-            is WidgetItem -> s.ghostBitmap?.let {
+            is WidgetItem -> if (item.builtin != null) {
+                BuiltinWidgetView(item.builtin!!, item.size, vm.weather.now.value, vm.weather.allowed.value, Modifier.fillMaxSize())
+            } else s.ghostBitmap?.let {
                 Image(it, null, Modifier.fillMaxSize())
-            } ?: Box(Modifier.fillMaxSize().background(palette().glassStrong, smoothRect(22.dp)))
+            } ?: Box(Modifier.fillMaxSize().glass(smoothRect(22.dp), palette().glassStrong, palette().glassBorder))
         }
     }
 }

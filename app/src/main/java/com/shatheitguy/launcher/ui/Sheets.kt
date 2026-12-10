@@ -135,6 +135,7 @@ fun WidgetPicker(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
             return@Sheet
         }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            item(key = "home-builtin") { BuiltinWidgetRow(vm, ui, host, p) }
             items(list, key = { it.first }) { (app, providers) ->
                 Column {
                     BasicText(app, style = TextStyle(color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
@@ -171,6 +172,48 @@ fun WidgetPicker(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metr
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Home's own widgets, first in the gallery: a live preview of each, with size choices. */
+@Composable
+private fun BuiltinWidgetRow(vm: LauncherViewModel, ui: UiState, host: LauncherHost, p: Palette) {
+    val weather by vm.weather.now.collectAsState()
+    val allowed by vm.weather.allowed.collectAsState()
+    Column {
+        BasicText("Home", style = TextStyle(color = p.menuText, fontSize = 20.sp, fontWeight = FontWeight.Bold))
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(com.shatheitguy.launcher.core.BuiltinWidget.entries.toList(), key = { it.name }) { kind ->
+                Column(
+                    Modifier
+                        .width(170.dp)
+                        .background(if (p.dark) Color(0xFF2C2C2E) else Color.White, RoundedCornerShape(16.dp))
+                        .clickable { ui.widgetPicker = false; ui.jiggle = false; host.addBuiltinWidget(kind, WidgetSize.SMALL) }
+                        .padding(12.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.Center) {
+                        BuiltinWidgetView(kind, WidgetSize.SMALL, weather, allowed, Modifier.size(110.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    BasicText(kind.title, style = TextStyle(color = p.menuText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText(kind.blurb, style = TextStyle(color = p.menuSecondary, fontSize = 12.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(WidgetSize.SMALL, WidgetSize.MEDIUM).forEach { size ->
+                            BasicText(
+                                size.name.first().toString(),
+                                style = TextStyle(color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                modifier = Modifier
+                                    .border(1.dp, p.accent, CircleShape)
+                                    .clickable { ui.widgetPicker = false; ui.jiggle = false; host.addBuiltinWidget(kind, size) }
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
                         }
                     }
                 }

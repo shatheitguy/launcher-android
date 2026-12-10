@@ -87,7 +87,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     /** Redraws icons that show the date (the built-in Calendar icon). */
     fun refreshDatedIcons() {
         if (iconSource != ICONS_BUILTIN) return
-        val dated = _apps.value.filter { RoleMatcher.roleFor(it.pkg, it.label, roleDefaults) == IconRole.CALENDAR }
+        val dated = _apps.value.filter { RoleMatcher.roleFor(it.label) == IconRole.CALENDAR }
         if (dated.isNotEmpty()) scope.launch { renderAll(dated) }
     }
 
@@ -198,7 +198,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
         val info = launcherApps.resolveActivity(Intent(Intent.ACTION_MAIN).setComponent(app.component)
             .addCategory(Intent.CATEGORY_LAUNCHER), app.user)
         when (iconSource) {
-            ICONS_BUILTIN -> RoleMatcher.roleFor(app.pkg, app.label, roleDefaults)?.let { role ->
+            ICONS_BUILTIN -> RoleMatcher.roleFor(app.label)?.let { role ->
                 return iconFactory.badgeIfNeeded(BuiltinIcons.render(role, iconPx), app.user).asImageBitmap()
             }
             ICONS_SYSTEM -> Unit
@@ -214,7 +214,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
 
     /** Apps doing an everyday job (Phone, Camera, Calendar…), in a stable order: they stay single icons. */
     fun everydayApps(list: List<AppInfo>): List<AppKey> =
-        list.mapNotNull { a -> RoleMatcher.roleFor(a.pkg, a.label, roleDefaults)?.let { it to a.key } }
+        list.mapNotNull { a -> RoleMatcher.roleFor(a.label)?.let { it to a.key } }
             .sortedBy { it.first.ordinal }
             .map { it.second }
 

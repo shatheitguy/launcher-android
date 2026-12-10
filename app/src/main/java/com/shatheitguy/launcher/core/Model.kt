@@ -71,3 +71,42 @@ sealed interface Location {
 data class GridSize(val cols: Int, val rows: Int) {
     val capacity: Int get() = cols * rows
 }
+
+/** Home's own widgets, drawn by the launcher itself (no other app needed). */
+enum class BuiltinWidget(val title: String, val blurb: String) {
+    WEATHER("Weather", "Current conditions and today's high and low where you are."),
+    CALENDAR("Calendar", "Today's date at a glance."),
+    CLOCK("Clock", "The time, on a classic clock face."),
+    BATTERY("Batteries", "How much charge this device has left."),
+}
+
+object BuiltinWidgets {
+    const val PREFIX = "builtin:"
+
+    fun provider(kind: BuiltinWidget) = PREFIX + kind.name.lowercase()
+
+    fun kindOf(provider: String): BuiltinWidget? =
+        if (!provider.startsWith(PREFIX)) null
+        else BuiltinWidget.entries.firstOrNull { it.name.equals(provider.removePrefix(PREFIX), ignoreCase = true) }
+
+    /** Built-in widgets use negative ids so they can never clash with ids Android hands out. */
+    fun nextId(layout: HomeLayout?): Int = minOf(-1, (layout?.widgetIds()?.minOrNull() ?: 0) - 1)
+
+    /** The widgets a fresh Home Screen starts with, like the iOS one: Weather and Calendar side by side. */
+    fun starter(): List<WidgetItem> = listOf(
+        WidgetItem(-1, provider(BuiltinWidget.WEATHER), WidgetSize.SMALL),
+        WidgetItem(-2, provider(BuiltinWidget.CALENDAR), WidgetSize.SMALL),
+    )
+
+    /** Puts the starter widgets at the top of the first page, once, unless Home's widgets are already there. */
+    fun addStarter(layout: HomeLayout, grid: GridSize, dockCapacity: Int): HomeLayout {
+        if (layout.allItems().any { it is WidgetItem && kindOf(it.provider) != null }) return layout
+        val base = nextId(layout)
+        val add = starter().mapIndexed { i, w -> w.copy(widgetId = base - i) }
+        val pages = layout.pages.toMutableList().ifEmpty { mutableListOf(emptyList()) }
+        pages[0] = add + pages[0]
+        return LayoutOps.normalize(layout.copy(pages = pages), grid, dockCapacity)
+    }
+}
+
+val WidgetItem.builtin: BuiltinWidget? get() = BuiltinWidgets.kindOf(provider)

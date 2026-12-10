@@ -145,7 +145,7 @@ fun SearchField(
     Box(
         modifier
             .height(40.dp)
-            .background(p.glass, RoundedCornerShape(12.dp))
+            .glass(RoundedCornerShape(12.dp), p.glass, p.glassBorder)
             .clickable(remember { MutableInteractionSource() }, null) { onActivate() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
@@ -211,7 +211,7 @@ private fun GroupCard(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m:
     val big = (size - inner * 3) / 2
     val showCluster = group.apps.size > 4
     val bigApps = group.apps.take(if (showCluster) 3 else 4)
-    Box(Modifier.size(size).background(p.glass, RoundedCornerShape(size * 0.2f))) {
+    Box(Modifier.size(size).glass(RoundedCornerShape(size * 0.2f), p.glass, p.glassBorder)) {
         bigApps.forEachIndexed { i, key ->
             val c = i % 2
             val r = i / 2
@@ -381,7 +381,7 @@ fun LibraryGroupOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
                     modifier = Modifier
                         .width(panelW)
                         .heightIn(max = m.screenH * 0.66f)
-                        .background(p.glass, RoundedCornerShape(34.dp))
+                        .glass(RoundedCornerShape(34.dp), p.glass, p.glassBorder)
                         .clickable(remember { MutableInteractionSource() }, null) {},
                 ) {
                     items(group.apps, key = { it }) { key ->

@@ -31,6 +31,8 @@ import com.shatheitguy.launcher.data.Widgets
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.UUID
+import com.shatheitguy.launcher.core.BuiltinWidget
+import com.shatheitguy.launcher.core.BuiltinWidgets
 
 /**
  * Owns the layout, the app list and settings. Lives as long as the launcher activity, and
@@ -40,6 +42,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
     val prefs = Prefs(app)
     val repo = AppRepository(app, viewModelScope, prefs.iconSource.value)
     val widgets = Widgets(app)
+    val weather = com.shatheitguy.launcher.data.WeatherSource(app)
     private val store = LayoutStore(app, viewModelScope)
 
     var layout by mutableStateOf<HomeLayout?>(null)
@@ -93,7 +96,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         val keys = apps.map { it.key }
         val current = layout ?: store.load()
         val next = when {
-            current == null -> groupedLayout(s, defaultDock(), emptyList())
+            current == null -> groupedLayout(s, defaultDock(), BuiltinWidgets.starter())
             // One-time move to the iOS-style arrangement for layouts made before it existed.
             !prefs.groupedByCategory -> groupedLayout(
                 s,
@@ -103,10 +106,12 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
             else -> LayoutOps.reconcile(current, keys, prefs.addNewToHome.value, s.grid, s.dockCapacity)
         }
         prefs.groupedByCategory = true
-        commit(next)
+        val withWidgets = if (prefs.starterWidgetsAdded) next else BuiltinWidgets.addStarter(next, s.grid, s.dockCapacity)
+        prefs.starterWidgetsAdded = true
+        commit(withWidgets)
         if (!orphanCheckDone) {
             orphanCheckDone = true
-            widgets.deleteOrphans(next.widgetIds())
+            widgets.deleteOrphans(withWidgets.widgetIds())
         }
     }
 
@@ -171,7 +176,7 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
             return
         }
         edit { l, s -> LayoutOps.removeItem(l, id, s.grid, s.dockCapacity) }
-        if (item is WidgetItem) widgets.delete(item.widgetId)
+        if (item is WidgetItem && item.widgetId >= 0) widgets.delete(item.widgetId)
     }
 
     /** Takes an app out of the folder it is in and puts it at the end of the Home Screen. */
@@ -184,6 +189,10 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
 
     fun addWidget(widgetId: Int, provider: String, size: WidgetSize, page: Int) =
         edit { l, s -> LayoutOps.addWidget(l, WidgetItem(widgetId, provider, size), page, s.grid, s.dockCapacity) }
+
+    /** Adds one of Home's own widgets to [page]. */
+    fun addBuiltinWidget(kind: BuiltinWidget, size: WidgetSize, page: Int) =
+        edit { l, s -> LayoutOps.addWidget(l, WidgetItem(BuiltinWidgets.nextId(l), BuiltinWidgets.provider(kind), size), page, s.grid, s.dockCapacity) }
 
     fun resizeWidget(widgetId: Int, size: WidgetSize) =
         edit { l, s -> LayoutOps.resizeWidget(l, widgetId, size, s.grid, s.dockCapacity) }
@@ -206,9 +215,9 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
 
     fun resetLayout() {
         val s = spec ?: return
-        layout?.widgetIds()?.forEach { widgets.delete(it) }
+        layout?.widgetIds()?.filter { it >= 0 }?.forEach { widgets.delete(it) }
         store.clear()
-        commit(groupedLayout(s, defaultDock(), emptyList()))
+        commit(groupedLayout(s, defaultDock(), BuiltinWidgets.starter()))
     }
 
     override fun onCleared() {

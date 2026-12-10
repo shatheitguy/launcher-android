@@ -128,7 +128,7 @@ private fun SearchContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(p.glass, cardShape)
+                                    .glass(cardShape, p.glass, p.glassBorder)
                                     .clickable(remember { MutableInteractionSource() }, null) {}
                                     .padding(vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -145,7 +145,7 @@ private fun SearchContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(p.glass, cardShape)
+                                    .glass(cardShape, p.glass, p.glassBorder)
                                     .clickable(remember { MutableInteractionSource() }, null) {}
                                     .padding(vertical = 4.dp),
                             ) {
@@ -167,7 +167,7 @@ private fun SearchContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                     }
                     item("web") {
                         Section("Search") {
-                            Column(Modifier.fillMaxWidth().background(p.glass, cardShape)) {
+                            Column(Modifier.fillMaxWidth().glass(cardShape, p.glass, p.glassBorder)) {
                                 ActionRow(Icons.Filled.Search, "Search the web for “$query”") { Actions.webSearch(context, query); close() }
                                 Box(Modifier.fillMaxWidth().padding(start = 50.dp).height(0.5.dp).background(Color.White.copy(alpha = 0.18f)))
                                 ActionRow(Icons.Filled.ShoppingCart, "Find “$query” in the app store") { Actions.storeSearch(context, query); close() }

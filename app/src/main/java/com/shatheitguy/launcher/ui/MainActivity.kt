@@ -43,6 +43,8 @@ interface LauncherHost {
     fun dismissDefaultHomeHint()
     fun addWidget(info: AppWidgetProviderInfo, size: WidgetSize)
     fun applyWallpaper(preset: Wallpapers.Preset)
+    fun openBuiltinWidget(kind: com.shatheitguy.launcher.core.BuiltinWidget, bounds: Rect?)
+    fun addBuiltinWidget(kind: com.shatheitguy.launcher.core.BuiltinWidget, size: WidgetSize)
     val showDefaultHomeHint: Boolean
     val isDefaultHome: Boolean
     val badgeAccess: Boolean
@@ -59,6 +61,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
     /** A widget being added: kept across the bind/configure screens, and across process death. */
     private data class PendingWidget(val id: Int, val provider: String, val size: WidgetSize, val page: Int)
     private var pending: PendingWidget? = null
+    /** Set when Home opened an app, so coming back plays the zoom-in. */
+    private var leftForApp = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +112,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onResume() {
         super.onResume()
+        if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
+        lifecycleScope.launch { vm.weather.refresh() }
         defaultHomeState = Actions.isDefaultHome(this)
         vm.repo.refreshDatedIcons()
         badgeAccessState = Badges.isAccessGranted(this)
@@ -149,6 +155,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun launch(app: AppInfo, bounds: Rect?) {
         if (Actions.launch(this, app, window.decorView, bounds)) {
+            leftForApp = true
+            ui.launching = true
             vm.recordLaunch(app.key)
             ui.searchOpen = false
         }
@@ -156,7 +164,10 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun appInfo(app: AppInfo, bounds: Rect?) = Actions.appInfo(this, app, window.decorView, bounds)
     override fun uninstall(app: AppInfo) = Actions.uninstall(this, app)
-    override fun startShortcut(s: ShortcutInfo, bounds: Rect?) = Actions.startShortcut(this, s, window.decorView, bounds)
+    override fun startShortcut(s: ShortcutInfo, bounds: Rect?) {
+        leftForApp = true
+        Actions.startShortcut(this, s, window.decorView, bounds)
+    }
     override fun haptic() { window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
     override fun expandNotifications() = Actions.expandNotifications(this)
     override fun requestDefaultHome() = Actions.requestDefaultHome(this)
@@ -164,6 +175,42 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override fun dismissDefaultHomeHint() {
         hintDismissed = true
         vm.prefs.seenDefaultHomeHint = true
+    }
+
+    /** A tap on one of Home's widgets opens the matching app, as on iOS. */
+    override fun openBuiltinWidget(kind: com.shatheitguy.launcher.core.BuiltinWidget, bounds: Rect?) {
+        val role = when (kind) {
+            com.shatheitguy.launcher.core.BuiltinWidget.WEATHER -> com.shatheitguy.launcher.core.IconRole.WEATHER
+            com.shatheitguy.launcher.core.BuiltinWidget.CALENDAR -> com.shatheitguy.launcher.core.IconRole.CALENDAR
+            com.shatheitguy.launcher.core.BuiltinWidget.CLOCK -> com.shatheitguy.launcher.core.IconRole.CLOCK
+            com.shatheitguy.launcher.core.BuiltinWidget.BATTERY -> null
+        }
+        if (kind == com.shatheitguy.launcher.core.BuiltinWidget.WEATHER && !vm.weather.hasPermission()) {
+            // Android shows its own location prompt; the user decides there.
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+            return
+        }
+        val app = role?.let { r -> vm.apps.firstOrNull { com.shatheitguy.launcher.core.RoleMatcher.roleFor(it.label) == r } }
+        if (app != null) { launch(app, bounds); return }
+        val intent = when (kind) {
+            com.shatheitguy.launcher.core.BuiltinWidget.CALENDAR -> Intent(Intent.ACTION_VIEW, android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build())
+            com.shatheitguy.launcher.core.BuiltinWidget.CLOCK -> Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+            com.shatheitguy.launcher.core.BuiltinWidget.BATTERY -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            com.shatheitguy.launcher.core.BuiltinWidget.WEATHER -> null
+        } ?: return
+        leftForApp = true
+        Actions.start(this, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override fun addBuiltinWidget(kind: com.shatheitguy.launcher.core.BuiltinWidget, size: WidgetSize) {
+        vm.addBuiltinWidget(kind, size, ui.currentPage.coerceAtMost((vm.layout?.pages?.size ?: 1) - 1))
+        if (kind == com.shatheitguy.launcher.core.BuiltinWidget.WEATHER) lifecycleScope.launch { vm.weather.refresh() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_LOCATION) lifecycleScope.launch { vm.weather.refresh(force = true) }
     }
 
     override fun applyWallpaper(preset: Wallpapers.Preset) {
@@ -248,5 +295,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
     companion object {
         private const val REQ_BIND = 11
         private const val REQ_CONFIG = 12
+        const val REQ_LOCATION = 51
     }
 }

@@ -1,11 +1,15 @@
 package com.shatheitguy.launcher.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -60,8 +64,8 @@ data class Palette(
 
 val LightPalette = Palette(
     dark = false,
-    glass = Color.White.copy(alpha = 0.26f),
-    glassStrong = Color.White.copy(alpha = 0.42f),
+    glass = Color.White.copy(alpha = 0.30f),
+    glassStrong = Color.White.copy(alpha = 0.45f),
     glassBorder = Color.White.copy(alpha = 0.30f),
     menu = Color(0xF2F4F4F6),
     menuText = Color(0xFF111114),
@@ -73,8 +77,8 @@ val LightPalette = Palette(
 
 val DarkPalette = Palette(
     dark = true,
-    glass = Color.White.copy(alpha = 0.18f),
-    glassStrong = Color.White.copy(alpha = 0.26f),
+    glass = Color.White.copy(alpha = 0.26f),
+    glassStrong = Color.White.copy(alpha = 0.36f),
     glassBorder = Color.White.copy(alpha = 0.22f),
     menu = Color(0xF0262629),
     menuText = Color(0xFFF5F5F7),
@@ -87,9 +91,9 @@ val DarkPalette = Palette(
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
 object LauncherText {
-    private val shadow = Shadow(color = Color.Black.copy(alpha = 0.45f), blurRadius = 6f)
+    private val shadow = Shadow(color = Color.Black.copy(alpha = 0.32f), offset = Offset(0f, 1f), blurRadius = 4f)
 
-    val iconLabel = TextStyle(color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp, shadow = shadow)
+    val iconLabel = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp, shadow = shadow)
     val tabletIconLabel = iconLabel.copy(fontSize = 13.sp)
     val folderTitle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, shadow = shadow)
     val groupLabel = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = shadow)
@@ -102,6 +106,44 @@ object LauncherText {
 @ReadOnlyComposable
 fun palette(): Palette = LocalPalette.current
 
-/** Frosted look for the dock, folders and cards: translucent fill plus a faint light edge. */
-fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier =
-    this.background(fill, shape).border(0.6.dp, border, shape)
+/**
+ * Liquid-glass look for the dock, folders, pills and cards: a light translucent body, a soft
+ * highlight across the top, an inner glow and a bright rim that fades round the edge, as if light
+ * were catching a curved pane. [fill]'s alpha sets how milky the glass is.
+ */
+fun Modifier.glass(shape: Shape, fill: Color, border: Color): Modifier = drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path().apply { addOutline(outline) }
+    val a = fill.alpha
+    val w = Color.White
+    val body = Brush.verticalGradient(
+        0f to w.copy(alpha = (a + 0.10f).coerceAtMost(1f)),
+        0.45f to w.copy(alpha = a),
+        1f to w.copy(alpha = (a - 0.05f).coerceAtLeast(0.04f)),
+    )
+    val sheen = Brush.radialGradient(
+        listOf(w.copy(alpha = 0.22f), Color.Transparent),
+        center = Offset(size.width * 0.3f, -size.height * 0.15f),
+        radius = maxOf(size.width, size.height) * 0.75f,
+    )
+    val rim = Brush.linearGradient(
+        0f to w.copy(alpha = 0.95f),
+        0.35f to w.copy(alpha = 0.18f),
+        0.65f to w.copy(alpha = 0.10f),
+        1f to w.copy(alpha = 0.55f),
+        start = Offset.Zero,
+        end = Offset(size.width, size.height),
+    )
+    val stroke = 1.1.dp.toPx()
+    val glow = Stroke(width = stroke * 7f)
+    val edge = Stroke(width = stroke)
+    onDrawBehind {
+        drawPath(path, body)
+        clipPath(path) {
+            drawRect(sheen)
+            drawPath(path, rim, alpha = 0.22f, style = glow)
+        }
+        drawPath(path, rim, alpha = 0.9f, style = edge)
+        if (border.alpha > 0f) drawPath(path, border.copy(alpha = border.alpha * 0.25f), style = edge)
+    }
+}

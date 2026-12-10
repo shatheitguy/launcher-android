@@ -5,28 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class IconsTest {
-    private val defaults = mapOf(
-        IconRole.PHONE to "com.google.android.dialer",
-        IconRole.BROWSER to "com.brave.browser",
-        IconRole.MAIL to "com.google.android.gm",
-    )
-
-    @Test fun nameWinsOverPackage() {
+    @Test fun genericNamesGetRole() {
         // The dialer package also lists Contacts: each entry gets its own role.
-        assertEquals(IconRole.CONTACTS, RoleMatcher.roleFor("com.google.android.dialer", "Contacts", defaults))
-        assertEquals(IconRole.PHONE, RoleMatcher.roleFor("com.google.android.dialer", "Phone", defaults))
+        assertEquals(IconRole.CONTACTS, RoleMatcher.roleFor("Contacts"))
+        assertEquals(IconRole.PHONE, RoleMatcher.roleFor("Phone"))
+        assertEquals(IconRole.CALENDAR, RoleMatcher.roleFor("Calender"))
+        assertEquals(IconRole.WEATHER, RoleMatcher.roleFor("Weather"))
     }
 
-    @Test fun defaultHandlerGetsRole() {
-        assertEquals(IconRole.BROWSER, RoleMatcher.roleFor("com.brave.browser", "Brave", defaults))
-        assertEquals(IconRole.MAIL, RoleMatcher.roleFor("com.google.android.gm", "Gmail", defaults))
-    }
-
-    @Test fun lookalikeNamesDoNotMatch() {
-        assertNull(RoleMatcher.roleFor("com.google.android.apps.youtube.music", "YT Music", defaults))
-        assertNull(RoleMatcher.roleFor("com.x", "Settings Pro Max", defaults))
-        assertEquals(IconRole.CALENDAR, RoleMatcher.roleFor("com.sha.calender", "Calender", defaults))
-        assertEquals(IconRole.WEATHER, RoleMatcher.roleFor("com.sha.weather", "Weather", defaults))
+    @Test fun brandedAppsKeepTheirLogo() {
+        assertNull(RoleMatcher.roleFor("Brave"))
+        assertNull(RoleMatcher.roleFor("YouTube"))
+        assertNull(RoleMatcher.roleFor("YT Music"))
+        assertNull(RoleMatcher.roleFor("Gmail"))
+        assertNull(RoleMatcher.roleFor("Settings Pro Max"))
     }
 
     @Test fun parseComponents() {

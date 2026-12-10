@@ -119,6 +119,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("grouped_by_category", false)
         set(v) { sp.edit().putBoolean("grouped_by_category", v).apply() }
 
+    /** Set once Home's starter widgets (Weather, Calendar) have been put on the first page. */
+    var starterWidgetsAdded: Boolean
+        get() = sp.getBoolean("starter_widgets_added", false)
+        set(v) { sp.edit().putBoolean("starter_widgets_added", v).apply() }
+
     var seenDefaultHomeHint: Boolean
         get() = sp.getBoolean("seen_default_hint", false)
         set(v) { sp.edit().putBoolean("seen_default_hint", v).apply() }

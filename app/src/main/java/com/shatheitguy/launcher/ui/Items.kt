@@ -25,6 +25,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -73,6 +79,7 @@ fun Modifier.launcherPress(
     haptic: HapticFeedback,
     coords: () -> LayoutCoordinates?,
     consumeTap: Boolean = true,
+    onPress: (Boolean) -> Unit = {},
     onTap: (Offset) -> Unit,
     onLongPress: (Rect) -> Unit,
     onDragStart: (Offset, Rect) -> Unit,
@@ -81,6 +88,23 @@ fun Modifier.launcherPress(
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (ui.drag != null) return@awaitEachGesture
         ui.itemPointer = down.id.value
+        onPress(true)
+        try { pressGesture(ui, jiggle, haptic, coords, consumeTap, onTap, onLongPress, onDragStart, down) } finally { onPress(false) }
+    }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pressGesture(
+    ui: UiState,
+    jiggle: Boolean,
+    haptic: HapticFeedback,
+    coords: () -> LayoutCoordinates?,
+    consumeTap: Boolean,
+    onTap: (Offset) -> Unit,
+    onLongPress: (Rect) -> Unit,
+    onDragStart: (Offset, Rect) -> Unit,
+    down: androidx.compose.ui.input.pointer.PointerInputChange,
+) {
+    if (true) {
         val slop = viewConfiguration.touchSlop
         val timeout = if (jiggle) 170L else viewConfiguration.longPressTimeoutMillis
         // 1 = tap, 2 = cancelled (moved / taken by someone else), null = held long enough
@@ -104,12 +128,12 @@ fun Modifier.launcherPress(
             2 -> Unit
             else -> {
                 val lc = coords()
-                if (lc == null || !lc.isAttached) return@awaitEachGesture
+                if (lc == null || !lc.isAttached) return
                 val bounds = lc.boundsInRoot()
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 if (jiggle) {
                     onDragStart(lc.localToRoot(down.position), bounds)
-                    return@awaitEachGesture
+                    return
                 }
                 onLongPress(bounds)
                 while (true) {
@@ -172,13 +196,21 @@ fun Modifier.homeBackground(
     }
 }
 
+/** iOS darkens an icon while your finger is on it; this tints only the icon's own pixels. */
+fun Modifier.pressDim(pressed: Boolean): Modifier = composed {
+    val a by animateFloatAsState(if (pressed) 0.32f else 0f, tween(if (pressed) 60 else 220), label = "dim")
+    if (a <= 0.001f) this else graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent { drawContent(); drawRect(Color.Black.copy(alpha = a), blendMode = BlendMode.SrcAtop) }
+}
+
 /** Edit-mode wobble: each item rocks by a couple of degrees, out of step with its neighbours. */
 fun Modifier.jiggle(active: Boolean, time: State<Float>?, seed: Int): Modifier =
     if (!active || time == null) this else graphicsLayer {
         val phase = (seed and 0xff) / 255f
         val dir = if (seed and 0x100 == 0) 1f else -1f
-        rotationZ = dir * 1.7f * sin(((time.value + phase) * 2f * PI).toFloat())
-        translationY = 0.6f * density * sin(((time.value * 2f + phase) * 2f * PI).toFloat())
+        val speed = if (seed and 0x200 == 0) 4f else 5f // whole turns per timeline loop, so it never jumps
+        rotationZ = dir * 1.6f * sin(((time.value * speed + phase) * 2f * PI).toFloat())
+        translationY = 0.5f * density * sin(((time.value * speed * 2f + phase) * 2f * PI).toFloat())
     }
 
 @Composable
@@ -235,10 +267,11 @@ fun IconWithLabel(
     modifier: Modifier = Modifier,
     cellWidth: Dp = iconSize * 1.35f,
     iconModifier: Modifier = Modifier,
+    pressed: Boolean = false,
 ) {
     Column(modifier.width(cellWidth), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(iconSize).then(iconModifier)) {
-            icon()
+            Box(Modifier.pressDim(pressed)) { icon() }
             Badge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-7).dp))
             if (showMinus) MinusButton(iconSize, Modifier.align(Alignment.TopStart).offset(x = (-7).dp, y = (-7).dp))
         }
@@ -264,8 +297,7 @@ fun FolderTile(folder: FolderItem, icons: Map<AppKey, ImageBitmap>, size: Dp, hi
         Modifier
             .size(size)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(SquircleShape)
-            .background(if (highlighted) p.glassStrong else p.glass)
+            .glass(SquircleShape, if (highlighted) p.glassStrong else p.glass, p.glassBorder)
     ) {
         val mini = size * 0.235f
         val gap = size * 0.05f

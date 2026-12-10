@@ -92,6 +92,11 @@ data class PageRequest(val page: Int, val nonce: Int, val animate: Boolean = tru
 /** Everything on screen that isn't the saved layout: overlays, edit mode, the drag in progress. */
 @Stable
 class UiState(private val vm: LauncherViewModel) {
+    /** Bumped each time you come back to Home from an app, to play the zoom-in. */
+    var returnCount by mutableStateOf(0)
+    /** True for a moment while an app is opening, to push the Home Screen back. */
+    var launching by mutableStateOf(false)
+
     var jiggle by mutableStateOf(false)
     var openFolderId by mutableStateOf<String?>(null)
     var folderOrigin by mutableStateOf<Rect?>(null)

@@ -55,9 +55,11 @@ object LayoutJson {
                     if (id.isBlank() || keys.isEmpty()) null else FolderItem(id, o.optString("n"), keys)
                 }
                 "widget" -> {
-                    val wid = o.optInt("wid", -1)
+                    val wid = o.optInt("wid", Int.MIN_VALUE)
+                    val provider = o.optString("p")
                     val size = WidgetSize.entries.firstOrNull { it.name == o.optString("s") } ?: WidgetSize.SMALL
-                    if (wid < 0) null else WidgetItem(wid, o.optString("p"), size)
+                    val ok = if (BuiltinWidgets.kindOf(provider) != null) wid < 0 && wid != Int.MIN_VALUE else wid >= 0
+                    if (!ok) null else WidgetItem(wid, provider, size)
                 }
                 else -> null
             }

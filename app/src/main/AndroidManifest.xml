@@ -12,6 +12,9 @@
     <!-- Optional: swipe down on the Home Screen to pull down notifications. -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Weather widget: fetches the forecast for your rough location, only once you allow it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
         android:name=".LauncherApp"

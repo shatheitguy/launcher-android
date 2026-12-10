@@ -27,14 +27,13 @@ object RoleMatcher {
     )
 
     /**
-     * The role for an app: its name first (so a package with several launcher entries, like a
-     * dialer that also lists Contacts, gets the right one each), then whether its package is the
-     * device's default handler for a role ([defaults]: role to package).
+     * The role for an app, from its name only: a generically named app ("Phone", "Clock") gets the
+     * built-in design, while a branded app (Brave, YouTube, YT Music, Gmail…) always keeps its own
+     * logo, even when it's the default app for that job.
      */
-    fun roleFor(pkg: String, label: String, defaults: Map<IconRole, String>): IconRole? {
+    fun roleFor(label: String): IconRole? {
         val l = SearchRanker.normalize(label)
-        labelHints.firstOrNull { (_, hints) -> l in hints }?.let { return it.first }
-        return IconRole.entries.firstOrNull { defaults[it] == pkg }
+        return labelHints.firstOrNull { (_, hints) -> l in hints }?.first
     }
 }
 

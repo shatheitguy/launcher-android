@@ -82,6 +82,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.shatheitguy.launcher.core.AppItem
 import com.shatheitguy.launcher.core.FolderItem
 import com.shatheitguy.launcher.core.WidgetItem
+import com.shatheitguy.launcher.core.builtin
 import com.shatheitguy.launcher.core.WidgetSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -119,8 +120,8 @@ fun FolderOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Met
     val origin = originOf(ui.folderOrigin, m, density.density)
     AnimatedVisibility(
         visible = live != null,
-        enter = fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.25f, transformOrigin = origin),
-        exit = fadeOut(tween(160)) + scaleOut(tween(220), targetScale = 0.25f, transformOrigin = origin),
+        enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = 0.78f, stiffness = 420f), initialScale = 0.18f, transformOrigin = origin),
+        exit = fadeOut(tween(200)) + scaleOut(spring(dampingRatio = 1f, stiffness = 520f), targetScale = 0.18f, transformOrigin = origin),
     ) {
         if (folder != null) FolderContent(vm, ui, host, m, folder, jiggleTime)
     }
@@ -162,7 +163,7 @@ private fun FolderContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost
                 Box(
                     Modifier
                         .width(panelW)
-                        .background(p.glassStrong, RoundedCornerShape(14.dp))
+                        .glass(RoundedCornerShape(14.dp), p.glassStrong, p.glassBorder)
                         .clickable(noRipple, null) {}
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -247,6 +248,7 @@ private fun FolderApp(
     val iconLeftPx = with(density) { ((cellW - m.icon) / 2).toPx() }
     val iconTopPx = with(density) { iconTop.toPx() }
     val iconPx = with(density) { m.icon.toPx() }
+    var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
             .width(cellW)
@@ -254,6 +256,7 @@ private fun FolderApp(
             .alpha(if (ui.drag?.item?.id == item.id) 0f else 1f)
             .launcherPress(
                 ui, ui.jiggle, haptic, { coords.value },
+                onPress = { pressed = it && !ui.jiggle },
                 onTap = { local ->
                     if (ui.jiggle) {
                         if (minusHit(local, iconLeftPx, iconTopPx, iconPx)) ui.alert = AlertState.RemoveApp(item, inFolder = true, onHome = true)
@@ -277,6 +280,7 @@ private fun FolderApp(
             cellWidth = cellW,
             modifier = Modifier.padding(top = iconTop).jiggle(ui.jiggle, jiggleTime, key.hashCode()),
             iconModifier = Modifier.trackCoords(coords),
+            pressed = pressed,
         )
     }
 }
@@ -380,7 +384,9 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
             when (item) {
                 is AppItem -> IconImage(vm.repo.icons[item.key], with(density) { b.width.toDp() })
                 is FolderItem -> FolderTile(item, vm.repo.icons, with(density) { b.width.toDp() })
-                is WidgetItem -> Box(Modifier.fillMaxSize().background(p.glassStrong, smoothRect(22.dp)))
+                is WidgetItem -> item.builtin?.let {
+                    BuiltinWidgetView(it, item.size, vm.weather.now.value, vm.weather.allowed.value, Modifier.fillMaxSize())
+                } ?: Box(Modifier.fillMaxSize().glass(smoothRect(22.dp), p.glassStrong, p.glassBorder))
             }
         }
         Layout(
