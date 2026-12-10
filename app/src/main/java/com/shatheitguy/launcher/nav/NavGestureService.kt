@@ -36,9 +36,27 @@ class NavGestureService : AccessibilityService() {
     private var strip: StripView? = null
     private var frontPackage: String? = null
 
+    /** Follows Android's System navigation choice: the strip only exists in gesture mode. */
+    private val navObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = applyNavMode()
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
-        addStrip()
+        contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
+        applyNavMode()
+    }
+
+    private fun gestureMode(): Boolean =
+        runCatching { Settings.Secure.getInt(contentResolver, "navigation_mode") }.getOrDefault(2) == 2
+
+    private fun applyNavMode() {
+        if (gestureMode()) addStrip() else removeStrip()
+    }
+
+    private fun removeStrip() {
+        strip?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        strip = null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -52,8 +70,9 @@ class NavGestureService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        strip?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
-        strip = null
+        runCatching { contentResolver.unregisterContentObserver(navObserver) }
+        removeStrip()
+        worker.shutdown()
         super.onDestroy()
     }
 

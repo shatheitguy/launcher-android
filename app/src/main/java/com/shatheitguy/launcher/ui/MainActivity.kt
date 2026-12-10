@@ -55,6 +55,7 @@ interface LauncherHost {
 class MainActivity : ComponentActivity(), LauncherHost {
     private val vm: LauncherViewModel by viewModels()
     private lateinit var ui: UiState
+    private var lastHomePress = 0L
 
     private var defaultHomeState by mutableStateOf(false)
     private var badgeAccessState by mutableStateOf(false)
@@ -146,7 +147,15 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
             val alreadyOnHome = hasWindowFocus() && !broughtToFront
-            ui.home(alreadyOnHome)
+            // Home pressed twice in quick succession opens Recent apps, like the old iPhone Home
+            // button; the system's own Recents button can't reach other launchers.
+            val now = android.os.SystemClock.uptimeMillis()
+            val double = now - lastHomePress < 450
+            lastHomePress = if (double) 0L else now
+            if (double) {
+                ui.home(alreadyOnHome = false)
+                ui.switcherOpen = true
+            } else ui.home(alreadyOnHome)
         }
     }
 
