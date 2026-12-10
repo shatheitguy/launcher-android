@@ -100,28 +100,50 @@ object BuiltinIcons {
         }
 
         /**
-         * A classic handset: a slim, gently curved grip with a rounded earpiece and mouthpiece,
-         * tilted with the earpiece upper left. The grip is a row of overlapping discs along a curve,
-         * so every part is one solid colour with no seams.
+         * A handset as one smooth silhouette: a curved grip whose inner edge swells into an
+         * earpiece and a mouthpiece, with softly rounded corners, earpiece upper left.
          */
         private fun phone() {
-            c.save()
-            c.rotate(-45f, s / 2, s / 2)
-            val bulge = 0.08f
-            val steps = 80
-            for (i in 0..steps) {
-                val t = i / steps.toFloat()
+            // Drawn shrunk by [round], then stroked [round] wide with round joins: that grows it
+            // back with every outer corner rounded.
+            val round = 0.04f
+            val px = floatArrayOf(0.51f, 0.23f, 0.23f, 0.51f)
+            val py = floatArrayOf(0.23f, 0.30f, 0.70f, 0.77f)
+            val grip = 0.13f
+            val pad = 0.08f
+            val padLen = 0.12f
+            val n = 120
+            val outer = ArrayList<Pair<Float, Float>>(n + 1)
+            val inner = ArrayList<Pair<Float, Float>>(n + 1)
+            for (i in 0..n) {
+                val t = i / n.toFloat()
                 val u = 1 - t
-                val x = u * u * u * 0.40f + 3 * u * u * t * (0.40f - bulge) + 3 * u * t * t * (0.40f - bulge) + t * t * t * 0.40f
-                val y = u * u * u * 0.27f + 3 * u * u * t * 0.42f + 3 * u * t * t * 0.58f + t * t * t * 0.73f
-                circle(x, y, 0.058f, white)
+                val x = u * u * u * px[0] + 3 * u * u * t * px[1] + 3 * u * t * t * px[2] + t * t * t * px[3]
+                val y = u * u * u * py[0] + 3 * u * u * t * py[1] + 3 * u * t * t * py[2] + t * t * t * py[3]
+                val dx = 3 * u * u * (px[1] - px[0]) + 6 * u * t * (px[2] - px[1]) + 3 * t * t * (px[3] - px[2])
+                val dy = 3 * u * u * (py[1] - py[0]) + 6 * u * t * (py[2] - py[1]) + 3 * t * t * (py[3] - py[2])
+                val len = kotlin.math.hypot(dx, dy)
+                val nx = dy / len
+                val ny = -dx / len
+                val e = minOf(t, 1 - t)
+                val k = ((e - padLen) / 0.12f).coerceIn(0f, 1f)
+                val bump = pad * (1 - k * k * (3 - 2 * k))
+                outer += (x - nx * (grip / 2 - round)) to (y - ny * (grip / 2 - round))
+                inner += (x + nx * (grip / 2 + bump - round)) to (y + ny * (grip / 2 + bump - round))
             }
-            for ((cy, tilt) in listOf(0.25f to -6f, 0.75f to 6f)) {
-                c.save()
-                c.rotate(tilt, 0.40f * s, cy * s)
-                round(0.33f, cy - 0.10f, 0.63f, cy + 0.10f, 0.084f, white)
-                c.restore()
+            val path = Path()
+            (outer + inner.asReversed()).forEachIndexed { i, (x, y) ->
+                if (i == 0) path.moveTo(x * s, y * s) else path.lineTo(x * s, y * s)
             }
+            path.close()
+            val paint = Paint(white).apply {
+                style = Paint.Style.FILL_AND_STROKE; strokeWidth = 2 * round * s
+                strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+            }
+            c.save()
+            c.translate(0.035f * s, 0f)
+            c.rotate(-40f, s / 2, s / 2)
+            c.drawPath(path, paint)
             c.restore()
         }
 
