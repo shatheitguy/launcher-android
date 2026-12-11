@@ -294,7 +294,29 @@ class NavGestureService : AccessibilityService() {
         val wm = getSystemService(WindowManager::class.java)
         if (runCatching { wm.addView(v, lp) }.isFailure) return null
         card = v
+        armWatchdog()
         return v
+    }
+
+    /**
+     * Safety net: a swipe's picture never stays on screen once the finger is up. Whatever went
+     * wrong (an app that never answered, a missed event), the screen can't look frozen behind it.
+     */
+    private var overlaySince = 0L
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (card == null && side == null) { overlaySince = 0L; return }
+            val now = SystemClock.uptimeMillis()
+            val touching = (strip as? StripView)?.tracking == true
+            if (touching) overlaySince = now
+            if (!touching && now - overlaySince > 2500) { clearOverlays(); overlaySince = 0L; return }
+            main.postDelayed(this, 400)
+        }
+    }
+    private fun armWatchdog() {
+        overlaySince = SystemClock.uptimeMillis()
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, 400)
     }
 
     private fun removeCard() {
@@ -387,6 +409,7 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(watchdog)
         main.removeCallbacks(sideGiveUp)
         main.removeCallbacks(switcherGiveUp)
         com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = null
@@ -783,6 +806,7 @@ class NavGestureService : AccessibilityService() {
         val v = SideCard(this, shotOf(sideFront ?: frontPackage), shotOf(target))
         if (runCatching { getSystemService(WindowManager::class.java).addView(v, overlayParams()) }.isFailure) return null
         side = v
+        armWatchdog()
         return v
     }
 
@@ -919,9 +943,16 @@ class NavGestureService : AccessibilityService() {
                 // A pause of about a tenth of a second (a little wobble allowed) opens Recent apps.
                 val window = trail.filter { now - it.first <= 110 }
                 val spread = if (window.isEmpty()) 0f else window.maxOf { it.second } - window.minOf { it.second }
-                // A finger held dead still may send no moves at all: that is a pause too.
-                val stillNoMoves = window.isEmpty() && trail.isNotEmpty() && now - trail.last().first >= 80
-                if (stillNoMoves || (window.size >= 2 && now - window.first().first >= 80 && spread < 16 * d)) {
+                // A finger held dead still may send no moves at all: that is a pause too, but only if it
+                // was already slowing down. A quick swipe whose moves arrive late (a busy moment) is not.
+                val last = trail.lastOrNull()
+                val before = trail.lastOrNull { last != null && last.first - it.first >= 40 }
+                val slowing = last != null && before != null &&
+                    abs(last.second - before.second) / (last.first - before.first).coerceAtLeast(1) < 0.25f * d
+                val stillNoMoves = window.isEmpty() && last != null && now - last.first >= 110 && slowing
+                // Like iOS, the app has to be lifted a little way first; a pause right at the edge isn't one.
+                val high = lastUp > 64 * d
+                if (high && (stillNoMoves || (window.size >= 2 && now - window.first().first >= 90 && spread < 14 * d))) {
                     fired = true
                     performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT)
                     openSwitcher()
@@ -950,14 +981,22 @@ class NavGestureService : AccessibilityService() {
                         main.removeCallbacks(switcherGiveUp)
                         removeCard()
                     }
+                    // A slide from the last sideways swipe still waiting for its app: the app is
+                    // there by now (or isn't coming); the new swipe starts from what's on screen.
+                    if (side != null && sideWaitFor != null) {
+                        sideWaitFor = null
+                        main.removeCallbacks(sideGiveUp)
+                        removeSide()
+                    }
                     x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; captureAsked = false; behindAsked = false
                     downAt = SystemClock.uptimeMillis(); lastUp = 0f
                     findPrevious()
                     trail.clear()
-                    trail.addLast(SystemClock.uptimeMillis() to e.rawY)
+                    trail.addLast(e.eventTime to e.rawY)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val now = SystemClock.uptimeMillis()
+                    // The finger's own times, not when the event got here: a busy moment can't fake a pause.
+                    val now = e.eventTime
                     trail.addLast(now to e.rawY)
                     while (trail.size > 2 && now - trail.first().first > 400) trail.removeFirst()
                     val up = y0 - e.rawY

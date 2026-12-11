@@ -180,15 +180,22 @@ class IconFactory(private val context: Context) {
             else if (saturation(px[j]) > 0.3f) colourInk++
         }
         val flippedLogo = luma(base) > 200f && darkInk > 0 && colourInk < darkInk / 4
-        if (!whiteObject && (tintLogo || flippedLogo)) for (start in px.indices) {
+        // A coloured logo on a white tile keeps its white shapes, but thin white streaks cut into
+        // its letters (etisalat's) are the tile showing through: those go dark. Round shapes (the
+        // inside of nol's letters, Brave's face) stay as designed.
+        val streaksOnly = !whiteObject && !tintLogo && !flippedLogo && luma(base) > 200f
+        if (!whiteObject && (tintLogo || flippedLogo || streaksOnly)) for (start in px.indices) {
             if (seen[start] || Color.alpha(px[start]) < 200 || dist(px[start], base) >= 40) continue
             var n = 0
             top = 0
+            var hx0 = w; var hy0 = h; var hx1 = -1; var hy1 = -1
             seen[start] = true; stack[top++] = start
             while (top > 0) {
                 val j = stack[--top]
                 hole[n++] = j
                 val x = j % w
+                val y = j / w
+                if (x < hx0) hx0 = x; if (x > hx1) hx1 = x; if (y < hy0) hy0 = y; if (y > hy1) hy1 = y
                 fun go(q: Int) {
                     if (seen[q] || Color.alpha(px[q]) < 200) return
                     if (dist(px[q], px[j]) < 22 && dist(px[q], base) < 40) { seen[q] = true; stack[top++] = q }
@@ -200,6 +207,11 @@ class IconFactory(private val context: Context) {
             }
             // Small specks (a highlight, a dot) are part of the logo: give them back.
             if (n < minHole) for (k in 0 until n) seen[hole[k]] = false
+            else if (streaksOnly) {
+                // How thick the shape is on average: its area over its length.
+                val length = maxOf(hx1 - hx0 + 1, hy1 - hy0 + 1)
+                if (n.toFloat() / length > w * 0.03f) for (k in 0 until n) seen[hole[k]] = false
+            }
         }
         // The darkest neutral part of a logo on a white tile: it becomes the brightest part when flipped.
         var inkL = 255f

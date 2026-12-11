@@ -421,7 +421,6 @@ private fun HomePage(
                         SwipeDownAction.NOTIFICATIONS -> host.expandNotifications()
                     }
                 },
-                onSwipeUp = { if (!ui.jiggle) ui.switcherOpen = true },
             )
     ) {
         for (p in packed.placed) {
