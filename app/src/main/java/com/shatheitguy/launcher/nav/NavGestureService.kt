@@ -368,8 +368,29 @@ class NavGestureService : AccessibilityService() {
     }
     private var homeShotAsked = 0L
 
+    /**
+     * Something else covers a good part of the screen (the notification shade, a control-centre
+     * panel, another app's floating window): a picture now would show that, not the app or Home.
+     */
+    private fun screenCovered(): Boolean = runCatching {
+        val dm = resources.displayMetrics
+        val screen = dm.widthPixels.toLong() * dm.heightPixels
+        val r = android.graphics.Rect()
+        windows.any { w ->
+            val t = w.type
+            if (t != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM &&
+                t != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return@any false
+            w.getBoundsInScreen(r)
+            if (r.width().toLong() * r.height() < screen / 4) return@any false
+            // Home's own swipe windows don't count.
+            val owner = runCatching { w.root?.packageName?.toString() }.getOrNull()
+            owner != packageName && !(t == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && owner == null)
+        }
+    }.getOrDefault(false)
+
     private fun captureHome() {
         if (Build.VERSION.SDK_INT < 30 || frontPackage != packageName || card != null || side != null || keyboardShown) return
+        if (screenCovered()) return
         val now = SystemClock.uptimeMillis()
         if (now - homeShotAsked < 1500) return
         homeShotAsked = now
@@ -510,6 +531,8 @@ class NavGestureService : AccessibilityService() {
         if (capturing || pkg == null || pkg == packageName) return
         // Swiping again and again: a picture of this app from a moment ago is good enough.
         if (lastShotPkg == pkg && lastShot != null && SystemClock.uptimeMillis() - lastShotAt < 2000) return
+        // The shade or a control-centre panel is over the app: keep the app's last good picture.
+        if (screenCovered()) return
         capturing = true
         val main = android.os.Handler(mainLooper)
         val done = {
@@ -518,6 +541,8 @@ class NavGestureService : AccessibilityService() {
                 val waiting = afterCapture.toList()
                 afterCapture.clear()
                 waiting.forEach { it() }
+                // No picture after all (too soon after the last, say): the card goes on with the stored one.
+                (strip as? StripView)?.shotArrived()
             }
         }
         runCatching {
@@ -942,8 +967,12 @@ class NavGestureService : AccessibilityService() {
             if (fired && card == null) return
             val pkg = sideFront ?: frontPackage
             if (pkg == null || pkg == packageName) return
-            // The picture taken for this swipe; until it's in, the app's latest stored one.
-            val fresh = if (lastShotPkg == pkg && lastShotAt >= downAt) lastShot else null
+            // The picture taken for this swipe (or one from a moment ago). A stored older one would
+            // show the app as it was, then jump when the new one came in: wait for it instead, a
+            // fraction of a second at most; only if no picture can be taken use the stored one.
+            val recent = lastShotPkg == pkg && lastShot != null && (lastShotAt >= downAt || downAt - lastShotAt < 2000)
+            val fresh = if (recent) lastShot else null
+            if (fresh == null && capturing && SystemClock.uptimeMillis() - downAt < 300) return
             val shot = fresh ?: (if (lastShotPkg == pkg) lastShot else null)
                 ?: sideShots[pkg] ?: runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull() ?: return
             if (up < 8 * d) { if (card != null) card?.progress = 0f; return }
@@ -1024,6 +1053,8 @@ class NavGestureService : AccessibilityService() {
                     x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; captureAsked = false; behindAsked = false
                     downAt = SystemClock.uptimeMillis(); lastUp = 0f
                     findPrevious()
+                    // Picture the app the moment the finger lands, so the card has it from the start.
+                    if (sideFront != null) { captureAsked = true; startCapture() }
                     trail.clear()
                     trail.addLast(e.eventTime to e.rawY)
                 }
