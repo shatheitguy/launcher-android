@@ -117,7 +117,7 @@ class NavGestureService : AccessibilityService() {
         // Our own swipe overlays appearing are not Home coming to the front; Home's own screen is,
         // card or no card (otherwise Recent apps opened mid-swipe went unnoticed, and a sideways
         // swipe there flipped back and forth between it and the app).
-        if (pkg == packageName && event.className?.toString()?.endsWith(".MainActivity") != true) return
+        if (pkg == packageName && !HomeSignals.homeInFront && event.className?.toString()?.endsWith(".MainActivity") != true) return
         if (pkg == sideWaitFor) {
             sideWaitFor = null
             main.removeCallbacks(sideGiveUp)
@@ -388,8 +388,11 @@ class NavGestureService : AccessibilityService() {
         }
     }.getOrDefault(false)
 
+    /** Home's own screen is in front (Home says so itself; no gesture card or switch under way). */
+    private fun homeFront(): Boolean = HomeSignals.homeInFront && sideWaitFor == null
+
     private fun captureHome() {
-        if (Build.VERSION.SDK_INT < 30 || frontPackage != packageName || card != null || side != null || keyboardShown) return
+        if (Build.VERSION.SDK_INT < 30 || !HomeSignals.homeInFront || card != null || side != null || keyboardShown) return
         if (screenCovered()) return
         val now = SystemClock.uptimeMillis()
         if (now - homeShotAsked < 1500) return
@@ -411,7 +414,7 @@ class NavGestureService : AccessibilityService() {
                             if (small !== soft) soft.recycle()
                             // Only if Home is still what's in front (not an app that opened meanwhile).
                             val blur = blurOf(small)
-                            main.post { if (frontPackage == packageName) { homeShot = small; homeBlur = blur } }
+                            main.post { if (HomeSignals.homeInFront) { homeShot = small; homeBlur = blur } }
                         }
                     }
                     result.hardwareBuffer.close()
@@ -528,7 +531,7 @@ class NavGestureService : AccessibilityService() {
     @androidx.annotation.RequiresApi(30)
     private fun startCaptureApi30() {
         val pkg = sideFront ?: frontPackage
-        if (capturing || pkg == null || pkg == packageName) return
+        if (capturing || pkg == null || pkg == packageName || homeFront()) return
         // Swiping again and again: a picture of this app from a moment ago is good enough.
         if (lastShotPkg == pkg && lastShot != null && SystemClock.uptimeMillis() - lastShotAt < 2000) return
         // The shade or a control-centre panel is over the app: keep the app's last good picture.
@@ -757,7 +760,7 @@ class NavGestureService : AccessibilityService() {
         if (pending != null) { main.removeCallbacks(sideGiveUp); sideWaitFor = null; removeSide() }
         // On the Home Screen or in Recent apps there's no app to swipe away from: like iOS, sideways
         // swipes along the bottom do nothing there.
-        if (pending == null && frontPackage == packageName) { sideFront = null; sideList = emptyList(); return }
+        if (pending == null && homeFront()) { frontPackage = packageName; sideFront = null; sideList = emptyList(); return }
         sideFront = pending ?: frontPackage?.takeIf { isApp(it) } ?: lastApp
             ?: frontPackage
             ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
@@ -966,7 +969,7 @@ class NavGestureService : AccessibilityService() {
         private fun updateCard(up: Float) {
             if (fired && card == null) return
             val pkg = sideFront ?: frontPackage
-            if (pkg == null || pkg == packageName) return
+            if (pkg == null || pkg == packageName || homeFront()) return
             // The picture taken for this swipe (or one from a moment ago). A stored older one would
             // show the app as it was, then jump when the new one came in: wait for it instead, a
             // fraction of a second at most; only if no picture can be taken use the stored one.
@@ -1102,7 +1105,7 @@ class NavGestureService : AccessibilityService() {
                                 val lift = up
                                 captureFront {
                                     val pkg = sideFront ?: frontPackage
-                                    val shot = if (card == null && pkg != null && pkg != packageName) shotOf(pkg) else null
+                                    val shot = if (card == null && pkg != null && pkg != packageName && !homeFront()) shotOf(pkg) else null
                                     val made = card ?: shot?.let { showCard(it) }?.apply {
                                         progress = (lift / (rootView.resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1.15f)
                                         this.lift = lift

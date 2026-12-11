@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onResume() {
         super.onResume()
+        com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
         lifecycleScope.launch { vm.weather.refresh() }
@@ -149,6 +150,11 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (badgeAccessState) {
             runCatching { NotificationListenerService.requestRebind(ComponentName(this, BadgeListener::class.java)) }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        com.shatheitguy.launcher.nav.HomeSignals.homeInFront = false
     }
 
     override fun onStop() {

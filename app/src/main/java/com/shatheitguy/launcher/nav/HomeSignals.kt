@@ -22,6 +22,12 @@ object HomeSignals {
     /** The gestures are closing an app into its icon (with their own zoom): Home skips its own. */
     @Volatile var gestureClosedAt = 0L
 
+    /**
+     * Home's screen is the one in front (resumed). Told by Home itself: Android doesn't always
+     * report Home coming back, and the gestures then treated the last app as still open.
+     */
+    @Volatile var homeInFront = false
+
     /** Home has drawn its first frames after coming back to the front. Main thread. */
     @Volatile var onHomeDrawn: (() -> Unit)? = null
 

@@ -105,9 +105,21 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
         },
         androidx.compose.animation.core.tween(220), label = "libraryScrim",
     )
+    // In edit mode the + and Done buttons sit at the top; the search field moves down under them.
+    val editShift by androidx.compose.animation.core.animateDpAsState(if (ui.jiggle) 44.dp else 0.dp, label = "editShift")
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
-        // In edit mode the + and Done buttons sit at the top; the search field moves down under them.
-        val editShift by androidx.compose.animation.core.animateDpAsState(if (ui.jiggle) 44.dp else 0.dp, label = "editShift")
+        // The top of the page (status bar and search field) on a calmer, darker band that fades
+        // into the page, so wallpaper text up there doesn't sit around the field: one surface, as on iOS.
+        Box(
+            Modifier.fillMaxWidth().height(m.topInset + 10.dp + editShift + 40.dp + 44.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = if (ui.blurAvailable) 0.30f else 0.55f),
+                        0.62f to Color.Black.copy(alpha = if (ui.blurAvailable) 0.22f else 0.42f),
+                        1f to Color.Transparent,
+                    )
+                )
+        )
         Column(Modifier.fillMaxSize().padding(top = m.topInset + 10.dp + editShift)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = hPad), verticalAlignment = Alignment.CenterVertically) {
                 SearchField(
@@ -175,8 +187,9 @@ fun SearchField(
         modifier
             .height(40.dp)
             // A darker frosted backing first, so busy wallpapers don't show through the text.
-            .background(Color(0xFF1C1C1E).copy(alpha = if (p.dark) 0.88f else 0.80f), RoundedCornerShape(12.dp))
-            .glass(RoundedCornerShape(12.dp), p.glass.copy(alpha = p.glass.alpha * 0.6f), p.glassBorder)
+            // iOS's search field: a soft grey pill that belongs to the page, not a separate dark block.
+            .background(Color(0xFF2C2C30).copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .background(Color(0xFF767680).copy(alpha = 0.22f), RoundedCornerShape(12.dp))
             .clickable(remember { MutableInteractionSource() }, null) { onActivate() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
