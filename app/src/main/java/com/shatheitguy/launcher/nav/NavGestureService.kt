@@ -216,11 +216,18 @@ class NavGestureService : AccessibilityService() {
             if (home != null) {
                 // The Home Screen behind the app, a little zoomed and dimmed as on iOS; it settles to
                 // its real size as the app closes, and darkens into Recent apps' backdrop on a pause.
-                val z = 1f + 0.06f * (1f - toIcon) * (progress * 2f).coerceIn(0f, 1f)
+                val z = 1f + 0.06f * (1f - toIcon) * (1f - settle) * (progress * 2f).coerceIn(0f, 1f)
                 homeRect.set(w / 2f * (1 - z), h / 2f * (1 - z), w / 2f * (1 + z), h / 2f * (1 + z))
-                homePaint.alpha = (255 * cover).toInt()
+                // Settling into Recent apps, the Home picture blurs and darkens into exactly its
+                // backdrop (blurred Home under 38% black), so the hand-over shows no change.
+                val blur = homeBlur
+                homePaint.alpha = (255 * cover * (if (blur != null) 1f - settle else 1f)).toInt()
                 canvas.drawBitmap(home, null, homeRect, homePaint)
-                val dim = (0.30f * (1f - toIcon) + 0.45f * settle).coerceIn(0f, 0.8f)
+                if (blur != null && settle > 0f) {
+                    homePaint.alpha = (255 * cover * settle).toInt()
+                    canvas.drawBitmap(blur, null, homeRect, homePaint)
+                }
+                val dim = 0.30f * (1f - toIcon) * (1f - settle) + 0.38f * settle
                 canvas.drawColor(Color.argb((255 * dim * cover).toInt(), 0, 0, 0))
             } else canvas.drawColor(Color.argb((235 * cover).toInt(), 8, 8, 10))
             // Following the finger: shrinking and rising. Settled: exactly Recent apps' front card
@@ -319,6 +326,19 @@ class NavGestureService : AccessibilityService() {
 
     /** A picture of the Home Screen as it was last left: the backdrop while an app is swiped up. Memory only. */
     @Volatile private var homeShot: Bitmap? = null
+    /** The same, blurred, for settling into Recent apps' blurred backdrop. */
+    @Volatile private var homeBlur: Bitmap? = null
+
+    /** A soft blur, cheaply: halve the picture again and again, then draw the tiny result stretched. */
+    private fun blurOf(b: Bitmap): Bitmap {
+        var cur = b
+        repeat(4) {
+            val next = Bitmap.createScaledBitmap(cur, (cur.width / 2).coerceAtLeast(1), (cur.height / 2).coerceAtLeast(1), true)
+            if (cur !== b) cur.recycle()
+            cur = next
+        }
+        return cur
+    }
     private var homeShotAsked = 0L
 
     private fun captureHome() {
@@ -342,7 +362,8 @@ class NavGestureService : AccessibilityService() {
                             val small = Bitmap.createScaledBitmap(soft, soft.width / 2, soft.height / 2, true)
                             if (small !== soft) soft.recycle()
                             // Only if Home is still what's in front (not an app that opened meanwhile).
-                            main.post { if (frontPackage == packageName) homeShot = small }
+                            val blur = blurOf(small)
+                            main.post { if (frontPackage == packageName) { homeShot = small; homeBlur = blur } }
                         }
                     }
                     result.hardwareBuffer.close()
@@ -582,28 +603,27 @@ class NavGestureService : AccessibilityService() {
         }
         val c = card
         if (!handOver || c == null) { open(); removeCard(); return }
-        // The card settles first, on its own, so nothing else on the main thread can make it stutter;
-        // then Recent apps starts underneath it, and the card steps aside once that is on screen.
+        // Recent apps starts opening at once while the card settles into its front card's place;
+        // the card steps aside as soon as both are done, so there's no wait in between.
+        var settled = false
+        var drawn = false
+        val finish = {
+            if (settled && drawn && awaitingSwitcher) {
+                awaitingSwitcher = false
+                main.removeCallbacks(switcherGiveUp)
+                if (card === c) removeCard()
+            }
+        }
+        awaitingSwitcher = true
+        com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = { main.post { drawn = true; finish() } }
+        open()
+        main.postDelayed(switcherGiveUp, 700)
         android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 260
+            duration = 220
             interpolator = android.view.animation.DecelerateInterpolator(1.8f)
             addUpdateListener { a -> c.settle = a.animatedValue as Float }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (card !== c) return
-                    awaitingSwitcher = true
-                    com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = {
-                        main.post {
-                            if (awaitingSwitcher) {
-                                awaitingSwitcher = false
-                                main.removeCallbacks(switcherGiveUp)
-                                if (card === c) removeCard()
-                            }
-                        }
-                    }
-                    open()
-                    main.postDelayed(switcherGiveUp, 600)
-                }
+                override fun onAnimationEnd(animation: android.animation.Animator) { settled = true; finish() }
             })
             start()
         }
