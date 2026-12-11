@@ -96,7 +96,16 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
 
     // Darker than the Home Screen, so the wallpaper's own text and pictures stay in the background
     // (they're also blurred where Android allows it).
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f))) {
+    // Without Android's blur (some phones, battery saver) the wallpaper would show through sharp:
+    // a much darker backing instead. Searching, the list needs it darker still, as on iOS.
+    val scrim by androidx.compose.animation.core.animateFloatAsState(
+        when {
+            ui.librarySearch -> if (ui.blurAvailable) 0.62f else 0.82f
+            else -> if (ui.blurAvailable) 0.42f else 0.66f
+        },
+        androidx.compose.animation.core.tween(220), label = "libraryScrim",
+    )
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
         // In edit mode the + and Done buttons sit at the top; the search field moves down under them.
         val editShift by androidx.compose.animation.core.animateDpAsState(if (ui.jiggle) 44.dp else 0.dp, label = "editShift")
         Column(Modifier.fillMaxSize().padding(top = m.topInset + 10.dp + editShift)) {
@@ -166,7 +175,7 @@ fun SearchField(
         modifier
             .height(40.dp)
             // A darker frosted backing first, so busy wallpapers don't show through the text.
-            .background(Color.Black.copy(alpha = if (p.dark) 0.45f else 0.30f), RoundedCornerShape(12.dp))
+            .background(Color(0xFF1C1C1E).copy(alpha = if (p.dark) 0.88f else 0.80f), RoundedCornerShape(12.dp))
             .glass(RoundedCornerShape(12.dp), p.glass.copy(alpha = p.glass.alpha * 0.6f), p.glassBorder)
             .clickable(remember { MutableInteractionSource() }, null) { onActivate() }
             .padding(horizontal = 10.dp),

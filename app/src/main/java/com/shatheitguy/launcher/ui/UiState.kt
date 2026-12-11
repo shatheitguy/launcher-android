@@ -171,6 +171,9 @@ class UiState(val vm: LauncherViewModel) {
     /** The App Library page is showing: the wallpaper blurs behind it, as on iOS. */
     var onLibrary by mutableStateOf(false)
 
+    /** Android blurs the wallpaper behind Home's window (some phones, or battery saver, turn it off). */
+    var blurAvailable by mutableStateOf(false)
+
     /** The Home Screen pager is moving (swiped or flipped during a drag). */
     var pageScrolling by mutableStateOf(false)
 

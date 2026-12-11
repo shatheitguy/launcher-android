@@ -114,8 +114,10 @@ class NavGestureService : AccessibilityService() {
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
         // Another app came up while a card was still closing (opened from a notification, say): drop the card.
         if (card != null && !awaitingSwitcher && pkg != packageName && pkg != (sideFront ?: frontPackage) && isApp(pkg)) removeCard()
-        // Our own swipe overlays appearing are not Home coming to the front.
-        if (pkg == packageName && (card != null || side != null)) return
+        // Our own swipe overlays appearing are not Home coming to the front; Home's own screen is,
+        // card or no card (otherwise Recent apps opened mid-swipe went unnoticed, and a sideways
+        // swipe there flipped back and forth between it and the app).
+        if (pkg == packageName && event.className?.toString()?.endsWith(".MainActivity") != true) return
         if (pkg == sideWaitFor) {
             sideWaitFor = null
             main.removeCallbacks(sideGiveUp)
@@ -572,8 +574,9 @@ class NavGestureService : AccessibilityService() {
     private fun goHomeNow() {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val anim = ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
-        if (runCatching { startActivity(home, anim.toBundle()) }.isFailure) performGlobalAction(GLOBAL_ACTION_HOME)
+        // Android's own transition: it brings the wallpaper in with Home (a custom one left it
+        // black for a moment, with the app's window still showing).
+        if (!performGlobalAction(GLOBAL_ACTION_HOME)) runCatching { startActivity(home) }
     }
 
     /** Home comes up at once underneath, and the app's card shrinks into its icon there. */
@@ -584,6 +587,7 @@ class NavGestureService : AccessibilityService() {
         var drawn = false
         var shrunk = false
         var revealed = false
+        // Android never said Home is in: show it anyway after a moment; never leave the card up.
         val giveUp = Runnable { if (card === c) removeCard() }
         val finish = { if (shrunk && revealed) { main.removeCallbacks(giveUp); if (card === c) removeCard() } }
         val reveal = {
@@ -600,7 +604,8 @@ class NavGestureService : AccessibilityService() {
             }
         }
         HomeSignals.onHomeDrawn = { main.post { reveal() } }
-        main.postDelayed(giveUp, 1200)
+        main.postDelayed({ reveal() }, 700)
+        main.postDelayed(giveUp, 1500)
         val pkg = sideFront ?: frontPackage
         // Home settles in with a slight zoom, as on iOS, while the card flies into the icon.
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
@@ -725,10 +730,13 @@ class NavGestureService : AccessibilityService() {
         // A finger landing while the last switch is still settling carries on from where it went.
         val pending = sideWaitFor
         if (pending != null) { main.removeCallbacks(sideGiveUp); sideWaitFor = null; removeSide() }
-        sideFront = pending ?: frontPackage?.takeIf { it != packageName && isApp(it) } ?: lastApp?.takeIf { frontPackage != packageName }
-            ?: frontPackage?.takeIf { it != packageName }
+        // On the Home Screen or in Recent apps there's no app to swipe away from: like iOS, sideways
+        // swipes along the bottom do nothing there.
+        if (pending == null && frontPackage == packageName) { sideFront = null; sideList = emptyList(); return }
+        sideFront = pending ?: frontPackage?.takeIf { isApp(it) } ?: lastApp
+            ?: frontPackage
             ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
-                ?.takeIf { it != packageName && it != "com.android.systemui" } ?: frontPackage
+                ?.takeIf { it != packageName && it != "com.android.systemui" }
         val front = sideFront ?: return
         val live = sideList.isNotEmpty() && SystemClock.uptimeMillis() - sideLastSwitch < SIDE_SESSION_MS &&
             sideList.getOrNull(sideIndex) == front
@@ -883,6 +891,8 @@ class NavGestureService : AccessibilityService() {
         if (target == null) {
             // The history wasn't ready yet: look it up now and switch without the live slide.
             animateSide(0f, 150) { removeSide() }
+            // On the Home Screen or in Recent apps: nothing to switch from.
+            if (sideFront == null) return
             val front = sideFront ?: frontPackage
             runCatching {
                 worker.execute {

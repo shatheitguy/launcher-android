@@ -106,6 +106,11 @@ class MainActivity : ComponentActivity(), LauncherHost {
         lifecycleScope.launch {
             snapshotFlow { ui.blurHome || ui.onLibrary }.collect { setWindowBlur(it) }
         }
+        // Whether the wallpaper really gets blurred: without it the App Library needs a darker backing.
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            ui.blurAvailable = windowManager.isCrossWindowBlurEnabled
+            windowManager.addCrossWindowBlurEnabledListener(mainExecutor) { ui.blurAvailable = it }
+        }
         lifecycleScope.launch {
             // Edit mode: the + and Done buttons take the status bar's place, as on iOS.
             snapshotFlow { ui.jiggle || ui.editPages }.collect { edit ->
@@ -137,8 +142,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
         super.onResume()
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
-        // Two frames on, Home is really on screen: the gestures' closing card can step aside.
-        window.decorView.postOnAnimation { window.decorView.postOnAnimation { com.shatheitguy.launcher.nav.HomeSignals.homeDrawn() } }
         lifecycleScope.launch { vm.weather.refresh() }
         defaultHomeState = Actions.isDefaultHome(this)
         vm.repo.refreshDatedIcons()
@@ -176,6 +179,18 @@ class MainActivity : ComponentActivity(), LauncherHost {
                 ui.home(alreadyOnHome = false)
                 ui.switcherOpen = true
             } else ui.home(alreadyOnHome)
+        }
+    }
+
+    /**
+     * Android has finished bringing Home's window in, wallpaper included: only now is Home really
+     * on screen, so the gestures' closing card can step aside. (Before this the screen can still
+     * show the closing app's window, or Home over a black background.)
+     */
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        window.decorView.postOnAnimation {
+            window.decorView.postDelayed({ com.shatheitguy.launcher.nav.HomeSignals.homeDrawn() }, 40)
         }
     }
 
