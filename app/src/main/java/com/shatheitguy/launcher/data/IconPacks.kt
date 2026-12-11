@@ -53,13 +53,15 @@ class IconPack private constructor(
             val res = context.packageManager.getResourcesForApplication(pkg)
             val entries = ArrayList<Pair<String, String>>()
             val xmlId = res.getIdentifier("appfilter", "xml", pkg)
+            var stream: java.io.InputStream? = null
             val parser: XmlPullParser? = if (xmlId != 0) res.getXml(xmlId) else {
                 runCatching {
-                    val stream = context.createPackageContext(pkg, 0).assets.open("appfilter.xml")
+                    stream = context.createPackageContext(pkg, 0).assets.open("appfilter.xml")
                     XmlPullParserFactory.newInstance().newPullParser().apply { setInput(stream, "UTF-8") }
                 }.getOrNull()
             }
-            if (parser != null) {
+            // Both the resource parser and the asset stream hold native handles: always close them.
+            if (parser != null) try {
                 var ev = parser.eventType
                 while (ev != XmlPullParser.END_DOCUMENT) {
                     if (ev == XmlPullParser.START_TAG && parser.name == "item") {
@@ -69,7 +71,11 @@ class IconPack private constructor(
                     }
                     ev = parser.next()
                 }
+            } finally {
+                (parser as? android.content.res.XmlResourceParser)?.close()
+                runCatching { stream?.close() }
             }
+            else runCatching { stream?.close() }
             val index = AppFilter.Index(entries)
             if (index.size == 0) null else IconPack(pkg, res, index)
         } catch (e: PackageManager.NameNotFoundException) {

@@ -47,11 +47,24 @@ class WeatherSource(private val context: Context) {
     fun hasPermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** A fetch is under way; returning to Home again meanwhile doesn't start another. */
+    private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** When the last attempt began, so a failing one (offline, no fix) isn't retried on every return to Home. */
+    @Volatile private var lastAttempt = 0L
+
     suspend fun refresh(force: Boolean = false) {
         _allowed.value = hasPermission()
         if (!_allowed.value) return
         val last = _now.value
-        if (!force && last != null && System.currentTimeMillis() - last.fetchedAt < 30 * 60_000L) return
+        val now = System.currentTimeMillis()
+        if (!force && last != null && now - last.fetchedAt < 30 * 60_000L) return
+        if (!force && now - lastAttempt < 2 * 60_000L) return
+        if (!inFlight.compareAndSet(false, true)) return
+        lastAttempt = now
+        try { fetch(last) } finally { inFlight.set(false) }
+    }
+
+    private suspend fun fetch(last: WeatherNow?) {
         withContext(Dispatchers.IO) {
             try {
                 val loc = location() ?: return@withContext

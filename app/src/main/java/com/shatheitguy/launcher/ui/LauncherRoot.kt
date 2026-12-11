@@ -76,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -208,7 +209,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                 dockCapacity = spec.dockCapacity,
                 screenW = m.screenW.toPx(),
                 // A wide edge zone: curved-edge phones ignore touches right at the rim.
-                edgePx = (m.screenW * 0.13f).coerceIn(44.dp, 72.dp).toPx(),
+                edgePx = (m.screenW * 0.06f).coerceIn(20.dp, 30.dp).toPx(),
             )
         }
 
@@ -318,14 +319,19 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                         else -> AppLibraryPage(vm, ui, host, m, pagerState, page)
                     }
                 }
-                val onLibrary = !dragging && pagerState.currentPage >= homePages && pagerState.currentPageOffsetFraction == 0f
-                val libraryFraction = libraryFraction(pagerState, homePages, dragging)
-                PageIndicator(ui, m, pagerState, homePages, dragging, Modifier.alpha(1f - libraryFraction))
+                // The pager's scroll position changes every frame of a swipe. Read it only where
+                // it's drawn (graphicsLayer) or through derivedStateOf, so a swipe doesn't rebuild
+                // the whole Home Screen on every frame.
+                val onLibrary by remember(pagerState, homePages, dragging) {
+                    derivedStateOf { !dragging && pagerState.currentPage >= homePages && pagerState.currentPageOffsetFraction == 0f }
+                }
+                PageIndicator(ui, m, pagerState, homePages, dragging, Modifier.graphicsLayer { alpha = 1f - libraryFraction(pagerState, homePages, dragging) })
                 Dock(
                     vm, ui, host, m, layout.dock, jiggleTime,
                     Modifier.graphicsLayer {
-                        alpha = 1f - libraryFraction
-                        translationY = libraryFraction * (m.dockH.toPx() + 40.dp.toPx())
+                        val f = libraryFraction(pagerState, homePages, dragging)
+                        alpha = 1f - f
+                        translationY = f * (m.dockH.toPx() + 40.dp.toPx())
                     },
                     enabled = !onLibrary,
                 )
@@ -408,9 +414,12 @@ private fun HomePage(
             key(p.item.id) {
                 val x = with(density) { (m.gridLeft + m.cellW * p.col).roundToPx() }
                 val y = with(density) { (m.gridTop + m.cellH * p.row).roundToPx() }
+                // The carried or landing item is hidden: its slot jumps straight to its new spot,
+                // so the flying icon is told where it really ends up instead of a point along the way.
+                val carried = ui.drag?.item?.id == p.item.id || ui.landing?.item?.id == p.item.id
                 val offset by animateIntOffsetAsState(
                     IntOffset(x, y),
-                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                    if (carried) snap() else spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
                     label = "pos",
                 )
                 Box(Modifier.offset { offset }) {
@@ -488,7 +497,7 @@ fun HomeItemView(
                     showMinus = jiggle,
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop),
-                    iconModifier = Modifier.trackCoords(coords).jiggle(jiggle, jiggleTime, seed),
+                    iconModifier = Modifier.trackCoords(coords).iconSpot(listOf(item.key)).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }
@@ -517,7 +526,7 @@ fun HomeItemView(
                     showMinus = false,
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop),
-                    iconModifier = Modifier.trackCoords(coords).jiggle(jiggle, jiggleTime, seed),
+                    iconModifier = Modifier.trackCoords(coords).iconSpot(item.apps).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }
@@ -596,7 +605,8 @@ private fun Dock(
                         (m.dockTop + (m.dockH - m.icon) / 2 - m.iconTop).roundToPx(),
                     )
                 }
-                val offset by animateIntOffsetAsState(target, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "dock")
+                val carried = ui.drag?.item?.id == item.id || ui.landing?.item?.id == item.id
+                val offset by animateIntOffsetAsState(target, if (carried) snap() else spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "dock")
                 Box(Modifier.offset { offset }.then(if (enabled) Modifier else Modifier.pointerInput(Unit) {})) {
                     HomeItemView(vm, ui, host, m, item, -1, jiggleTime, MenuSource.DOCK, showLabel = false)
                 }

@@ -113,7 +113,8 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
         commit(withWidgets)
         if (!orphanCheckDone) {
             orphanCheckDone = true
-            widgets.deleteOrphans(withWidgets.widgetIds())
+            // If the saved layout couldn't be read, its widgets may still be wanted: never delete them.
+            if (!store.loadFailed) widgets.deleteOrphans(withWidgets.widgetIds())
         }
     }
 
@@ -234,7 +235,8 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
     }
 
     override fun onCleared() {
-        store.flush()
+        // viewModelScope is already cancelled here, so a launched save would never run.
+        store.flushNow()
         repo.stop()
     }
 }

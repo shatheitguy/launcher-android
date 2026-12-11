@@ -32,11 +32,33 @@ object Badges {
  */
 class BadgeListener : NotificationListenerService() {
 
-    override fun onListenerConnected() = refresh()
-    override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refresh()
-    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = refresh()
-    override fun onListenerDisconnected() = Badges.set(emptyMap())
+    // Notification callbacks arrive on Home's main thread, the same one that draws the Home Screen.
+    // Counting means several calls into the system per notification, so it runs on its own thread,
+    // and a burst of updates (a download's progress, a busy chat) is counted once.
+    private val thread = android.os.HandlerThread("badges").apply { start() }
+    private val handler = android.os.Handler(thread.looper)
+    private val recount = Runnable { refresh() }
+    private val serials = HashMap<android.os.UserHandle, Long>()
+
+    private fun schedule(delayMs: Long = 250) {
+        handler.removeCallbacks(recount)
+        handler.postDelayed(recount, delayMs)
+    }
+
+    override fun onListenerConnected() = schedule(0)
+    override fun onNotificationPosted(sbn: StatusBarNotification?) = schedule()
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) = schedule()
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = schedule()
+    override fun onListenerDisconnected() {
+        handler.removeCallbacks(recount)
+        Badges.set(emptyMap())
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(recount)
+        thread.quitSafely()
+        super.onDestroy()
+    }
 
     private fun refresh() {
         try {
@@ -46,8 +68,9 @@ class BadgeListener : NotificationListenerService() {
             val list = activeNotifications?.map { sbn ->
                 val canBadge = ranking == null || !ranking.getRanking(sbn.key, r) || r.canShowBadge()
                 val n = sbn.notification
+                val serial = serials.getOrPut(sbn.user) { um.getSerialNumberForUser(sbn.user) }
                 BadgeCounter.Notif(
-                    pkg = Badges.key(sbn.packageName, um.getSerialNumberForUser(sbn.user)),
+                    pkg = Badges.key(sbn.packageName, serial),
                     number = n.number,
                     isGroupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
                     ongoing = n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0,

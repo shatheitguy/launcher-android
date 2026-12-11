@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherOpen = true }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
         savedInstanceState?.let { b ->
             val id = b.getInt("pw_id", -1)
@@ -95,7 +95,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
             val level by vm.prefs.glassLevel.collectAsState()
             // Clear → Tinted: the glass gets less see-through, and past halfway, darker too.
             val clarity = 0.95f + (0.15f - 0.95f) * level
-            val tint = ((level - 0.5f) * 1.2f).coerceAtLeast(0f)
+            // The tinted end is a solid smoky glass, not just a darker see-through one.
+            val tint = ((level - 0.45f) * 1.55f).coerceIn(0f, 0.85f)
             val base = if (systemDark) DarkPalette else LightPalette
             CompositionLocalProvider(LocalPalette provides base.withGlass(clarity, tint)) {
                 LauncherRoot(vm, ui, this)
@@ -157,6 +158,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (intent.getBooleanExtra(EXTRA_OPEN_SWITCHER, false)) {
             ui.home(alreadyOnHome = false)
             ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM)
+            ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f)
             ui.switcherOpen = true
             return
         }
@@ -337,5 +339,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         const val EXTRA_OPEN_SWITCHER = "com.shatheitguy.launcher.OPEN_SWITCHER"
         /** The app Recent apps was opened from: its picture zooms down into its card. */
         const val EXTRA_SWITCHER_FROM = "com.shatheitguy.launcher.SWITCHER_FROM"
+        /** How small the app's picture already is (the swipe shrank it), so the zoom carries on from there. */
+        const val EXTRA_SWITCHER_SCALE = "com.shatheitguy.launcher.SWITCHER_SCALE"
     }
 }

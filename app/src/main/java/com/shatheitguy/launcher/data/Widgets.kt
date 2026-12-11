@@ -19,6 +19,23 @@ class Widgets(private val context: Context) {
     val manager: AppWidgetManager = AppWidgetManager.getInstance(context)
     val host = AppWidgetHost(context, HOST_ID)
     private val views = HashMap<Int, AppWidgetHostView>()
+    /** The light/dark mode the cached views were made in. */
+    private var viewsUiMode = -1
+
+    /**
+     * Drops the cached views when light/dark mode has changed since they were made: a widget's
+     * colours are fixed when its view is built, so old ones would stay light (or dark). Call from
+     * the main thread before [view]. Returns true when views were dropped.
+     */
+    fun matchTheme(uiModeNight: Int): Boolean {
+        if (viewsUiMode == uiModeNight) return false
+        val had = viewsUiMode != -1
+        viewsUiMode = uiModeNight
+        if (!had) return false
+        views.values.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        views.clear()
+        return true
+    }
 
     fun startListening() = runCatching { host.startListening() }.onFailure { Log.w(TAG, "startListening", it) }
     fun stopListening() = runCatching { host.stopListening() }

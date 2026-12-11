@@ -106,7 +106,7 @@ fun Palette.withGlass(clarity: Float, tint: Float): Palette {
     val k = if (clarity < 0.5f) 1.7f + (1f - 1.7f) * (clarity * 2f) else 1f + (0.3f - 1f) * ((clarity - 0.5f) * 2f)
     val tone = androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1E), tint.coerceIn(0f, 1f))
     // A dark tint needs more body to read as tinted rather than dimmed.
-    val boost = 1f + tint * 0.9f
+    val boost = 1f + tint * 1.8f
     fun g(c: Color) = tone.copy(alpha = (c.alpha * k * boost).coerceIn(0.03f, 0.9f))
     return copy(glass = g(glass), glassStrong = g(glassStrong), glassBorder = glassBorder.copy(alpha = (glassBorder.alpha * (0.6f + 0.4f * k)).coerceIn(0.05f, 0.6f)))
 }

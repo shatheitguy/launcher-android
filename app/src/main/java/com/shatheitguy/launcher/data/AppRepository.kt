@@ -161,6 +161,17 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     private suspend fun reload() {
         val list = withContext(Dispatchers.IO) { roleDefaults = resolveRoleDefaults(); query() }
         val dirty = synchronized(dirtyPackages) { HashSet(dirtyPackages).also { dirtyPackages.clear() } }
+        try {
+            reloadWith(list, dirty)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // A newer change cancelled this pass mid-way: hand the changed apps to the next pass,
+            // or their new icons would never be drawn.
+            synchronized(dirtyPackages) { dirtyPackages += dirty }
+            throw e
+        }
+    }
+
+    private suspend fun reloadWith(list: List<AppInfo>, dirty: Set<String>) {
         // The chosen icon pack was updated or removed: reload it and redraw everything.
         val packChanged = iconSource in dirty
         if (packChanged) withContext(Dispatchers.IO) { loadIconPack() }

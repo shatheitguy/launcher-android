@@ -102,7 +102,8 @@ private val Green = Color(0xFF34C759)
 fun SettingsScreen(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics) {
     val p = palette()
     val bg = if (p.dark) Color.Black else Color(0xFFF2F2F7)
-    BackHandler { if (ui.settingsPage != SettingsPage.MAIN) ui.settingsPage = SettingsPage.MAIN else ui.settingsOpen = false }
+    // An alert shown over Settings (Reset Home Screen?) closes first.
+    BackHandler { if (ui.alert != null) ui.alert = null else if (ui.settingsPage != SettingsPage.MAIN) ui.settingsPage = SettingsPage.MAIN else ui.settingsOpen = false }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(remember { MutableInteractionSource() }, null) { ui.settingsOpen = false },
         contentAlignment = Alignment.BottomCenter,
@@ -251,11 +252,11 @@ private fun IconsPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
                 }
             }
         }
-        item {
-            Group(header = "Icon Style", footer = "Home icons are Home's own designs for common apps like Phone, Messages, Camera and Settings; other apps keep their icons. Icon packs from the Play Store also work.") {
-                CheckRow("Home Icons", source == ICONS_BUILTIN) { vm.setIconSource(ICONS_BUILTIN) }
-                Divider(16.dp)
-                CheckRow("Apps' Own Icons", source == ICONS_SYSTEM, last = packs.isEmpty()) { vm.setIconSource(ICONS_SYSTEM) }
+        // Apps always keep their own icons (darkened with the rest in dark mode); an installed
+        // icon pack can still replace them.
+        if (packs.isNotEmpty()) item {
+            Group(header = "Icon Pack", footer = "Icon packs from the Play Store replace apps' icons. None keeps each app's own icon.") {
+                CheckRow("None", source == ICONS_SYSTEM || source == ICONS_BUILTIN) { vm.setIconSource(ICONS_SYSTEM) }
                 packs.forEachIndexed { i, (pkg, label) ->
                     Divider(16.dp)
                     CheckRow(label, source == pkg, last = i == packs.lastIndex) { vm.setIconSource(pkg) }

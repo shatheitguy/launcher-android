@@ -424,7 +424,7 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
                 val y = if (below) b.bottom + gap else (b.top - gap - card.height).coerceAtLeast(margin)
                 val x = if (b.center.x < constraints.maxWidth / 2f) b.left else b.right - card.width
                 card.place(
-                    x.coerceIn(margin, constraints.maxWidth - card.width - margin).roundToInt(),
+                    x.coerceIn(margin, maxOf(margin, constraints.maxWidth - card.width - margin)).roundToInt(),
                     y.roundToInt(),
                 )
             }

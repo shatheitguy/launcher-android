@@ -23,10 +23,24 @@ class LayoutStore(context: Context, private val scope: CoroutineScope) {
     private var pending: Job? = null
     @Volatile private var latest: HomeLayout? = null
 
+    /**
+     * True once a saved layout existed but couldn't be read. Home then starts a fresh layout, but
+     * keeps the unreadable file as home_layout.bad.json and must not clean up the old widgets.
+     */
+    @Volatile var loadFailed = false
+        private set
+
     fun load(): HomeLayout? = try {
         if (!file.baseFile.exists()) null else LayoutJson.decode(String(file.readFully(), Charsets.UTF_8))
     } catch (e: Exception) {
-        Log.w("LayoutStore", "could not read layout", e); null
+        Log.w("LayoutStore", "could not read layout", e)
+        loadFailed = true
+        runCatching { file.baseFile.copyTo(File(file.baseFile.parentFile, "home_layout.bad.json"), overwrite = true) }
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w("LayoutStore", "could not read layout", e)
+        loadFailed = true
+        null
     }
 
     /** Saves shortly after the last change; [flush] writes immediately (when the app goes to the background). */
@@ -42,6 +56,12 @@ class LayoutStore(context: Context, private val scope: CoroutineScope) {
     fun flush() {
         pending?.cancel()
         scope.launch(Dispatchers.IO) { write() }
+    }
+
+    /** Writes now on this thread; for when [scope] is already gone (the view model is being cleared). */
+    fun flushNow() {
+        pending?.cancel()
+        write()
     }
 
     @Synchronized private fun write() {
@@ -87,7 +107,10 @@ class Prefs(context: Context) {
     fun setSwipeDown(v: SwipeDownAction) { sp.edit().putString("swipe_down", v.name).apply(); _swipeDown.value = v }
 
     /** "builtin" (Home's own icon set), "system" (each app's icon) or an icon pack's package name. */
-    private val _iconSource = MutableStateFlow(sp.getString("icon_source", ICONS_BUILTIN) ?: ICONS_BUILTIN)
+    // Home's own icon designs are retired: apps keep their own icons (or an icon pack's).
+    private val _iconSource = MutableStateFlow(
+        (sp.getString("icon_source", ICONS_SYSTEM) ?: ICONS_SYSTEM).let { if (it == ICONS_BUILTIN) ICONS_SYSTEM else it },
+    )
     val iconSource: StateFlow<String> = _iconSource
     fun setIconSource(v: String) { sp.edit().putString("icon_source", v).apply(); _iconSource.value = v }
 
@@ -162,12 +185,12 @@ class Prefs(context: Context) {
     /** Set once the Home Screen has been arranged into category folders, so it only happens by itself once. */
     var groupedByCategory: Boolean
         get() = sp.getBoolean("grouped_by_category", false)
-        set(v) { sp.edit().putBoolean("grouped_by_category", v).apply() }
+        set(v) { if (v != groupedByCategory) sp.edit().putBoolean("grouped_by_category", v).apply() }
 
     /** Set once Home's starter widgets (Weather, Calendar) have been put on the first page. */
     var starterWidgetsAdded: Boolean
         get() = sp.getBoolean("starter_widgets_added", false)
-        set(v) { sp.edit().putBoolean("starter_widgets_added", v).apply() }
+        set(v) { if (v != starterWidgetsAdded) sp.edit().putBoolean("starter_widgets_added", v).apply() }
 
     var seenDefaultHomeHint: Boolean
         get() = sp.getBoolean("seen_default_hint", false)

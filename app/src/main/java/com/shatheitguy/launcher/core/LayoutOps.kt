@@ -105,7 +105,13 @@ object LayoutOps {
      * the cells before it with gaps when it's past the last icon); onto an icon by pushing that
      * icon and the ones after it along only as far as the next empty cell.
      */
-    private fun placeAtCell(layout: HomeLayout, item: HomeItem, at: Location.Cell, grid: GridSize): HomeLayout {
+    private fun placeAtCell(layout: HomeLayout, item: HomeItem, at0: Location.Cell, grid: GridSize): HomeLayout {
+        // A widget aimed too near the right or bottom edge goes where it fits, rather than not
+        // fitting and jumping to the next page.
+        val at = at0.copy(
+            col = at0.col.coerceIn(0, (grid.cols - item.cols).coerceAtLeast(0)),
+            row = at0.row.coerceIn(0, (grid.rows - item.rows).coerceAtLeast(0)),
+        )
         val pages = layout.pages.toMutableList()
         while (pages.size <= at.page) pages += emptyList<HomeItem>()
         val page = pages[at.page].toMutableList()

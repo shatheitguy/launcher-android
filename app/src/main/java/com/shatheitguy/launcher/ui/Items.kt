@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.core.view.drawToBitmap
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -73,6 +74,7 @@ import kotlin.math.sin
  * Runs in the Initial pass so it sees the press before the pager, but it only consumes events once
  * it has recognised a tap or a hold, so swiping between pages still works from on top of an icon.
  */
+@Composable
 fun Modifier.launcherPress(
     ui: UiState,
     jiggle: Boolean,
@@ -83,13 +85,30 @@ fun Modifier.launcherPress(
     onTap: (Offset) -> Unit,
     onLongPress: (Rect) -> Unit,
     onDragStart: (Offset, Rect) -> Unit,
-): Modifier = pointerInput(jiggle) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (ui.drag != null) return@awaitEachGesture
-        ui.itemPointer = down.id.value
-        onPress(true)
-        try { pressGesture(ui, jiggle, haptic, coords, consumeTap, onTap, onLongPress, onDragStart, down) } finally { onPress(false) }
+): Modifier {
+    // The gesture below lives as long as [jiggle] stays the same, but the slot it's on can be
+    // reused for a different app (search results, App Library, folders) or the item can change
+    // (an app dropped into a folder, a widget resized). Always act on the latest callbacks, never
+    // on the ones from when the gesture started, or a tap opens the wrong app and a drag puts back
+    // an old copy of a folder.
+    val latestCoords = rememberUpdatedState(coords)
+    val latestPress = rememberUpdatedState(onPress)
+    val latestTap = rememberUpdatedState(onTap)
+    val latestLong = rememberUpdatedState(onLongPress)
+    val latestDrag = rememberUpdatedState(onDragStart)
+    return pointerInput(jiggle) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (ui.drag != null) return@awaitEachGesture
+            ui.itemPointer = down.id.value
+            latestPress.value(true)
+            try {
+                pressGesture(
+                    ui, jiggle, haptic, { latestCoords.value() }, consumeTap,
+                    { latestTap.value(it) }, { latestLong.value(it) }, { p, r -> latestDrag.value(p, r) }, down,
+                )
+            } finally { latestPress.value(false) }
+        }
     }
 }
 
@@ -353,10 +372,15 @@ fun HostedWidget(
 ) {
     LaunchedEffect(item.widgetId, widthDp, heightDp) { widgets.updateSize(item.widgetId, widthDp, heightDp) }
     Box(modifier.clip(smoothRect(22.dp))) {
-        AndroidView(
-            factory = { widgets.view(item.widgetId).also(onView) },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Rebuilt when light/dark mode changes, so the widget takes the new colours.
+        val night = androidx.compose.ui.platform.LocalConfiguration.current.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        widgets.matchTheme(night)
+        androidx.compose.runtime.key(night) {
+            AndroidView(
+                factory = { widgets.view(item.widgetId).also(onView) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         if (!interactive) {
             // In edit mode the widget shouldn't react to touches; this layer swallows them.
             Box(Modifier.fillMaxSize().pointerInput(Unit) {

@@ -86,7 +86,12 @@ class DragSession(
     internal var edgeSince = 0L
     internal var edgeSide = 0
     internal var edgeFlips = 0
+    /** Where the icon came to rest, and since when: icons only make room once it holds still. */
+    internal var stillAt = initialPointer
+    internal var stillSince = 0L
     val ghostTopLeft: Offset get() = pointer - touchOffset
+    /** The centre of the icon under the finger: drops go where the icon is, not the fingertip. */
+    val ghostCenter: Offset get() = ghostTopLeft + Offset(ghostSize.width / 2f, ghostSize.height / 2f)
 }
 
 /**
@@ -160,6 +165,8 @@ class UiState(val vm: LauncherViewModel) {
 
     /** Package Recent apps was opened from (its picture zooms into its card), or null. */
     var switcherFrom by mutableStateOf<String?>(null)
+    /** The size the app's picture had already shrunk to under the finger (1 = full screen). */
+    var switcherFromScale = 1f
 
     /** The App Library page is showing: the wallpaper blurs behind it, as on iOS. */
     var onLibrary by mutableStateOf(false)
@@ -280,6 +287,11 @@ class UiState(val vm: LauncherViewModel) {
         // While a page slides past, cell positions don't match the screen: leave icons where they
         // are until it settles, then give the finger a moment before anything moves.
         if (pageScrolling) { s.pending = null; s.pendingSince = now; s.edgeSince = now; return }
+        // Gliding across icons on the way somewhere mustn't shuffle them: only once the icon has
+        // (nearly) stopped does anything make room, as on iOS.
+        val g0 = geometry
+        val stillRadius = (g0?.iconPx ?: 120f) * 0.18f
+        if ((s.pointer - s.stillAt).getDistance() > stillRadius) { s.stillAt = s.pointer; s.stillSince = now }
         val desired = computeTarget(s)
         if (desired == s.target) {
             s.pending = null
@@ -292,7 +304,8 @@ class UiState(val vm: LauncherViewModel) {
                 is DropTarget.Insert -> if (desired.at is Location.Folder) 120L else 220L
                 null -> 150L
             }
-            if (now - s.pendingSince >= wait) {
+            val settled = desired !is DropTarget.Insert || desired.at !is Location.Cell || now - s.stillSince >= 140L
+            if (now - s.pendingSince >= wait && settled) {
                 s.target = desired
                 if (desired is DropTarget.Insert) s.lastInsert = desired
                 s.pending = null
@@ -302,15 +315,19 @@ class UiState(val vm: LauncherViewModel) {
         // Hold at a screen edge to move to the next or previous page.
         val g = geometry ?: return
         if (openFolderId != null) return
+        // Like iOS, the page turns when the icon is pushed against the screen's edge, not merely
+        // over the first or last column (dropping it there must not flip the page). The icon's
+        // centre or the finger, whichever is nearer the edge, has to reach the narrow edge band.
+        val iconX = s.ghostTopLeft.x + s.ghostSize.width / 2f
         val side = when {
-            s.pointer.x < g.edgePx -> -1
-            s.pointer.x > g.screenW - g.edgePx -> 1
+            minOf(s.pointer.x, iconX) < g.edgePx -> -1
+            maxOf(s.pointer.x, iconX) > g.screenW - g.edgePx -> 1
             else -> 0
         }
         if (side == 0 || s.pointer.y > g.dockRect.top) { s.edgeSide = 0; return }
         if (side != s.edgeSide) { s.edgeSide = side; s.edgeSince = now; s.edgeFlips = 0; return }
         // First flip comes quickly; holding on keeps flipping, more slowly, so it doesn't overshoot.
-        if (now - s.edgeSince > if (s.edgeFlips == 0) 380 else 850) {
+        if (now - s.edgeSince > if (s.edgeFlips == 0) 420 else 800) {
             s.edgeFlips++
             val pages = previewLayout?.pages?.size ?: 1
             val next = (currentPage + side).coerceIn(0, pages) // index == pages is the blank page for a new one
@@ -366,20 +383,33 @@ class UiState(val vm: LauncherViewModel) {
         if (page == base.pages.size || page >= preview.pages.size) return DropTarget.Insert(Location.Page(page, 0))
         val probe = if (item is WidgetItem) {
             s.ghostTopLeft + Offset(g.cellW / 2f, g.cellH / 2f)
-        } else p
+        } else s.ghostCenter
         val col = floor((probe.x - g.gridLeft) / g.cellW).toInt().coerceIn(0, g.grid.cols - 1)
         val row = floor((probe.y - g.gridTop) / g.cellH).toInt().coerceIn(0, g.grid.rows - 1)
         val previewPage = preview.pages[page]
         val placed = GridPacker.pack(previewPage, g.grid).placed
         val hit = placed.firstOrNull { col in it.col until it.col + it.cols && row in it.row until it.row + it.rows }
         if (hit != null && hit.item !is GapItem) {
-            if (hit.item.id == item.id) return s.target
+            // Over its own spot. A widget covers several cells, so a short move (one or two cells)
+            // still lands on itself: that's a new spot for it, not "stay put".
+            if (hit.item.id == item.id && item !is WidgetItem) return s.target
             if (item is AppItem && hit.item !is WidgetItem) {
                 val cx = g.gridLeft + (hit.col + 0.5f) * g.cellW
                 val cy = g.gridTop + hit.row * g.cellH + g.iconCenterInCell
                 val r = g.iconPx * 0.36f
-                if ((p - Offset(cx, cy)).getDistance() < r) return DropTarget.Merge(hit.item.id)
+                if ((probe - Offset(cx, cy)).getDistance() < r) return DropTarget.Merge(hit.item.id)
             }
+        }
+        // Near a cell's edge, keep the spot already chosen instead of flicking between two cells.
+        (s.target as? DropTarget.Insert)?.let { t ->
+            val at = t.at as? Location.Cell ?: return@let
+            if (at.page != page) return@let
+            val margin = 0.22f
+            val l0 = g.gridLeft + (at.col - margin) * g.cellW
+            val r0 = g.gridLeft + (at.col + 1 + margin) * g.cellW
+            val t0 = g.gridTop + (at.row - margin) * g.cellH
+            val b0 = g.gridTop + (at.row + 1 + margin) * g.cellH
+            if (probe.x in l0..r0 && probe.y in t0..b0) return s.target
         }
         // Exactly the cell under the finger: icons stay where you put them.
         return DropTarget.Insert(Location.Cell(page, col, row))

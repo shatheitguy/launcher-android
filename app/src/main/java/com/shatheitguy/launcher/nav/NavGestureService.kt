@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.shatheitguy.launcher.R
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import com.shatheitguy.launcher.data.RecentApps
 import com.shatheitguy.launcher.data.Snapshots
 import com.shatheitguy.launcher.ui.MainActivity
@@ -108,13 +109,206 @@ class NavGestureService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        if (pkg == packageName && awaitingSwitcher && event.className?.toString() == MainActivity::class.java.name) {
+            // Recent apps is up: a frame or two for it to draw, then the card steps aside.
+            awaitingSwitcher = false
+            main.removeCallbacks(switcherGiveUp)
+            main.postDelayed({ if (!awaitingSwitcher) removeCard() }, 90)
+        }
+        // Our own swipe overlays appearing are not Home coming to the front.
+        if (pkg == packageName && (card != null || side != null)) return
+        if (pkg == sideWaitFor) {
+            sideWaitFor = null
+            main.removeCallbacks(sideGiveUp)
+            // One more frame or two for the app to draw, then reveal it.
+            main.postDelayed({ removeSide() }, 120)
+        }
+        val arrived = pkg != frontPackage
         frontPackage = pkg
+        // Opening some other app (not one being swiped through) starts the order afresh; a dialog
+        // shown over an app by a system piece (Google's sign-in helper, permissions) doesn't count.
+        if (pkg != packageName && isApp(pkg)) lastApp = pkg
+        if (arrived && pkg != packageName && sideList.isNotEmpty() && pkg !in sideList && isApp(pkg)) sideList = emptyList()
         (strip as? StripView)?.showHandle = pkg != packageName
+    }
+
+    // ---- The app following the finger, as on iOS ----
+
+    /** The newest picture taken, of which app, and when (uptime). Main thread. */
+    private var lastShot: Bitmap? = null
+    private var lastShotPkg: String? = null
+    private var lastShotAt = 0L
+    private var card: LiveCard? = null
+
+    /**
+     * Draws a picture with rounded corners by painting a round rect with the picture as its fill:
+     * far cheaper for the GPU, frame after frame, than cutting it out with a clip path.
+     */
+    private class RoundedPicture {
+        private var bmp: Bitmap? = null
+        private val m = android.graphics.Matrix()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        fun draw(canvas: Canvas, b: Bitmap, rect: RectF, r: Float) {
+            if (b !== bmp) {
+                bmp = b
+                paint.shader = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+            }
+            m.setScale(rect.width() / b.width, rect.height() / b.height)
+            m.postTranslate(rect.left, rect.top)
+            paint.shader.setLocalMatrix(m)
+            canvas.drawRoundRect(rect, r, r, paint)
+        }
+    }
+
+    /**
+     * The app's picture, drawn over everything while you swipe up: it shrinks and lifts with the
+     * finger over a darkening backdrop, then either hands over to Recent apps, shrinks away to
+     * Home, or springs back to full screen.
+     */
+    @SuppressLint("ViewConstructor")
+    private inner class LiveCard(context: Context, var bmp: Bitmap) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val picture = RoundedPicture()
+        private val rect = RectF()
+        /** 0 = full screen, 1 = card size. */
+        var progress = 0f
+            set(v) { field = v; invalidate() }
+        /** Extra fade and shrink while leaving for Home (0 to 1). */
+        var leaving = 0f
+            set(v) { field = v; invalidate() }
+        /** Settling into Recent apps' front card (0 to 1): from where the finger left it to the card's exact spot. */
+        var settle = 0f
+            set(v) { field = v; invalidate() }
+
+        /** How far the finger has gone up, in pixels: the card's bottom edge stays with it. */
+        var lift = 0f
+            set(v) { field = v; invalidate() }
+
+        /** The scale the picture is drawn at while following the finger. */
+        val scale: Float get() = 1f - 0.5f * progress
+
+        /** The apps used before, drawn stacked behind to the left as in Recent apps (nearest first). */
+        var behind: List<Bitmap> = emptyList()
+            set(v) { field = v; invalidate() }
+        private val behindPics = List(2) { RoundedPicture() }
+        private val behindRect = RectF()
+
+        /** Closing: the app's icon on the Home Screen (null: none on screen) and how far into it (0 to 1). */
+        var iconSpot: RectF? = null
+        var toIcon = 0f
+            set(v) { field = v; invalidate() }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            // The backdrop gives way to Recent apps' own as the card settles.
+            // The app itself is still there underneath: a dark backdrop covers it within the first
+            // bit of the swipe, so only the card is seen, as on iOS.
+            // Closing: Home (with its wallpaper) is ready underneath by about a third of the way in.
+            val cover = (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) *
+                (1f - ((toIcon - 0.3f) / 0.5f).coerceIn(0f, 1f))
+            canvas.drawColor(Color.argb((235 * cover).toInt(), 8, 8, 10))
+            // Following the finger: shrinking and rising. Settled: exactly Recent apps' front card
+            // (60% of the screen, centred under its 42 dp name row, 30 dp corners).
+            val dragScale = scale * (1f - 0.55f * leaving)
+            val sc = dragScale + (1f - CARD_SHRINK - dragScale) * settle
+            val cw = w * sc
+            val ch = h * sc
+            val cx = w / 2f
+            val dragY = h - 0.85f * lift - ch / 2f
+            val cy = dragY + (h / 2f + 21 * d - dragY) * settle
+            rect.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
+            val r = ((14 + 22 * progress) * (1f - settle) + 30 * settle) * d
+            // The cards behind come in as the app gets small, already where Recent apps puts them
+            // (each half a card further left and 3.5% smaller), so nothing pops in afterwards.
+            val show = (((progress - 0.25f) * 2.5f).coerceIn(0f, 1f)).coerceAtLeast(settle) * (1f - leaving)
+            if (show > 0f) for (i in behind.indices.reversed()) {
+                val depth = i + 1
+                val bs = 1f - depth * 0.035f
+                val bx = cx - depth * cw * 0.52f
+                behindRect.set(bx - cw * bs / 2f, cy - ch * bs / 2f, bx + cw * bs / 2f, cy + ch * bs / 2f)
+                if (behindRect.right < 0f) continue
+                val pic = behindPics[i]
+                pic.paint.alpha = (255 * show).toInt()
+                pic.draw(canvas, behind[i], behindRect, r)
+            }
+            var rr = r
+            var fade = 1f - leaving
+            if (toIcon > 0f) {
+                // Into its icon, as on iOS; with no icon on screen, into the middle of the screen.
+                val t = toIcon
+                val to = iconSpot ?: RectF(w * 0.4f, h * 0.45f, w * 0.6f, h * 0.45f + w * 0.2f)
+                rect.set(
+                    rect.left + (to.left - rect.left) * t, rect.top + (to.top - rect.top) * t,
+                    rect.right + (to.right - rect.right) * t, rect.bottom + (to.bottom - rect.bottom) * t,
+                )
+                rr = r + (to.width() * 0.225f - r) * t
+                // The picture gives way to the real icon underneath over the last stretch.
+                fade *= (1f - ((t - 0.55f) / 0.45f).coerceIn(0f, 1f))
+            }
+            picture.paint.alpha = (255 * fade).toInt().coerceIn(0, 255)
+            picture.draw(canvas, bmp, rect, rr)
+        }
+    }
+
+    private fun showCard(bmp: Bitmap): LiveCard? {
+        card?.let { return it }
+        val v = LiveCard(this, bmp)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            title = "Home gestures card"
+        }
+        val wm = getSystemService(WindowManager::class.java)
+        if (runCatching { wm.addView(v, lp) }.isFailure) return null
+        card = v
+        return v
+    }
+
+    private fun removeCard() {
+        val v = card ?: return
+        card = null
+        runCatching { getSystemService(WindowManager::class.java).removeView(v) }
+    }
+
+    /** Animates the card's [LiveCard.progress] or [LiveCard.leaving] to [to], then runs [end]. */
+    private fun animateCard(leave: Boolean, to: Float, ms: Long, end: () -> Unit) {
+        val v = card ?: run { end(); return }
+        val from = if (leave) v.leaving else v.progress
+        android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = ms
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            val lift0 = v.lift
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                if (leave) v.leaving = f
+                else { v.progress = f; v.lift = if (from > 0f) lift0 * f / from else 0f }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = end()
+            })
+            start()
+        }
     }
 
     override fun onInterrupt() = Unit
 
+
+
     override fun onDestroy() {
+        main.removeCallbacks(sideGiveUp)
+        main.removeCallbacks(switcherGiveUp)
+        removeCard()
+        removeSide()
         runCatching { contentResolver.unregisterContentObserver(navObserver) }
         removeStrip()
         worker.shutdown()
@@ -142,7 +336,8 @@ class NavGestureService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM
@@ -151,7 +346,9 @@ class NavGestureService : AccessibilityService() {
             title = "Home gestures"
         }
         val v: View = if (bar) ButtonBarView(this) else StripView(this).also { it.showHandle = frontPackage != packageName }
-        wm.addView(v, lp)
+        // The window token can go away while the service is being torn down; a failed add must not
+        // take the Home Screen (same process) down with it.
+        if (runCatching { wm.addView(v, lp) }.isFailure) return
         strip = v
         stripLp = lp
         stripIsBar = bar
@@ -177,10 +374,31 @@ class NavGestureService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= 30) startCaptureApi30()
     }
 
+    /**
+     * The screenshot includes Home's own handle at the bottom: cover it with the line of the app
+     * just above it, so previews show the app alone (as on iOS).
+     */
+    private fun removeHandle(b: Bitmap) {
+        if (!b.isMutable || (strip as? StripView)?.showHandle != true) return
+        val scale = b.height.toFloat() / resources.displayMetrics.heightPixels
+        val d = resources.displayMetrics.density * scale
+        val top = (b.height - 17 * d).toInt().coerceAtLeast(0)
+        val bottom = (b.height - 6 * d).toInt().coerceAtMost(b.height)
+        val half = (80 * d).toInt()
+        val left = (b.width / 2 - half).coerceAtLeast(0)
+        val right = (b.width / 2 + half).coerceAtMost(b.width)
+        if (top <= 0 || bottom <= top || right <= left) return
+        val row = IntArray(right - left)
+        b.getPixels(row, 0, row.size, left, top - 1, row.size, 1)
+        for (y in top until bottom) b.setPixels(row, 0, row.size, left, y, row.size, 1)
+    }
+
     @androidx.annotation.RequiresApi(30)
     private fun startCaptureApi30() {
-        val pkg = frontPackage
+        val pkg = sideFront ?: frontPackage
         if (capturing || pkg == null || pkg == packageName) return
+        // Swiping again and again: a picture of this app from a moment ago is good enough.
+        if (lastShotPkg == pkg && lastShot != null && SystemClock.uptimeMillis() - lastShotAt < 2000) return
         capturing = true
         val main = android.os.Handler(mainLooper)
         val done = {
@@ -200,18 +418,30 @@ class NavGestureService : AccessibilityService() {
                         if (hw != null) {
                             val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
                             hw.recycle()
-                            val small = Bitmap.createScaledBitmap(soft, soft.width / 3, soft.height / 3, true)
+                            val small = Bitmap.createScaledBitmap(soft, soft.width / 3, soft.height / 3, true).let {
+                                if (it.isMutable) it else it.copy(Bitmap.Config.ARGB_8888, true).also { _ -> it.recycle() }
+                            }
                             soft.recycle()
+                            removeHandle(small)
+                            Snapshots.saveToDisk(this@NavGestureService, pkg, small)
                             val image = small.asImageBitmap()
-                            main.post { Snapshots.shots[pkg] = image }
+                            val at = SystemClock.uptimeMillis()
+                            main.post {
+                                Snapshots.put(pkg, image)
+                                lastShot = small; lastShotPkg = pkg; lastShotAt = at
+                                (strip as? StripView)?.shotArrived()
+                            }
                         }
                     }
                     result.hardwareBuffer.close()
                     done()
                 }
-                override fun onFailure(errorCode: Int) { done() }
+                override fun onFailure(errorCode: Int) {
+                    android.util.Log.w("HomeShots", "screenshot of $pkg failed: $errorCode")
+                    done()
+                }
             })
-        }.onFailure { capturing = false }
+        }.onFailure { capturing = false; android.util.Log.w("HomeShots", "screenshot of $pkg not started", it) }
     }
 
     /** Runs [then] once the snapshot (if one is under way) is in, waiting at most a moment. */
@@ -233,35 +463,284 @@ class NavGestureService : AccessibilityService() {
         if (runCatching { startActivity(home, anim.toBundle()) }.isFailure) performGlobalAction(GLOBAL_ACTION_HOME)
     }
 
+    /** Home comes up at once underneath, and the app's card shrinks into its icon there. */
+    private fun closeIntoIcon(c: LiveCard) {
+        val pkg = sideFront ?: frontPackage
+        // A normal (but motionless) transition, so the wallpaper comes up with Home, not after it.
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        if (runCatching { startActivity(home, ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle()) }.isFailure)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        val dm = resources.displayMetrics
+        c.iconSpot = pkg?.let { com.shatheitguy.launcher.ui.IconSpots.find(it, dm.widthPixels, dm.heightPixels) }
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 330
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener { a ->
+                // Home may only just be laying out its icons: keep looking for a moment.
+                if (c.iconSpot == null && a.animatedFraction < 0.5f && pkg != null)
+                    c.iconSpot = com.shatheitguy.launcher.ui.IconSpots.find(pkg, dm.widthPixels, dm.heightPixels)
+                c.toIcon = a.animatedValue as Float
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (card === c) removeCard() }
+            })
+            start()
+        }
+    }
+
     private fun openSwitcher() = captureFront { openSwitcherNow() }
 
+    /** The settled card is waiting for Recent apps to come up underneath it. */
+    private var awaitingSwitcher = false
+    private val switcherGiveUp = Runnable { awaitingSwitcher = false; removeCard() }
+
     private fun openSwitcherNow() {
-        val from = frontPackage?.takeIf { it != packageName && Snapshots.shots.containsKey(it) }
+        val from = (sideFront ?: frontPackage)?.takeIf { it != packageName && (card != null || Snapshots.shots.containsKey(it)) }
+        // The card under the finger settles into the front card's place itself; Recent apps then
+        // opens with it already there, so there's one movement, not two.
+        val handOver = card != null && from != null
         // With a picture of the app, Home appears at once and shrinks that picture into its card,
         // like iOS; without one, the usual close animation.
         val anim = if (from != null) ActivityOptions.makeCustomAnimation(this, 0, 0)
         else ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.app_close)
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION.takeIf { from != null }.let { it ?: 0 })
-                .putExtra(MainActivity.EXTRA_OPEN_SWITCHER, true)
-                .putExtra(MainActivity.EXTRA_SWITCHER_FROM, from),
-            anim.toBundle(),
-        )
+        val open = {
+            runCatching { startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION.takeIf { from != null }.let { it ?: 0 })
+                    .putExtra(MainActivity.EXTRA_OPEN_SWITCHER, true)
+                    .putExtra(MainActivity.EXTRA_SWITCHER_FROM, from)
+                    .putExtra(MainActivity.EXTRA_SWITCHER_SCALE, if (handOver) 1f - CARD_SHRINK else 1f),
+                anim.toBundle(),
+            ) }
+        }
+        val c = card
+        if (!handOver || c == null) { open(); removeCard(); return }
+        // The card settles first, on its own, so nothing else on the main thread can make it stutter;
+        // then Recent apps starts underneath it, and the card steps aside once that is on screen.
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260
+            interpolator = android.view.animation.DecelerateInterpolator(1.8f)
+            addUpdateListener { a -> c.settle = a.animatedValue as Float }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (card !== c) return
+                    awaitingSwitcher = true
+                    open()
+                    main.postDelayed(switcherGiveUp, 900)
+                }
+            })
+            start()
+        }
     }
 
-    /** Opens the app used before the one in front ([forward] = the swipe went left to right). */
-    private fun previousApp(forward: Boolean) = captureFront { previousAppNow(forward) }
+    // ---- Sideways along the bottom: switching apps, as on iOS ----
 
-    private fun previousAppNow(forward: Boolean) {
-        val front = frontPackage
-        val recent = RecentApps.recentPackages(this, 4)
-        val target = recent.firstOrNull { it != front } ?: return
-        val launch = packageManager.getLaunchIntentForPackage(target) ?: return
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val anim = if (forward) ActivityOptions.makeCustomAnimation(this, android.R.anim.slide_in_left, android.R.anim.slide_out_right)
-        else ActivityOptions.makeCustomAnimation(this, android.R.anim.fade_in, android.R.anim.fade_out)
-        runCatching { startActivity(launch, anim.toBundle()) }
+    /**
+     * Your apps, most recent first, held still while you swipe through them: like iOS, each swipe
+     * right goes one further back and each swipe left one forward, instead of flipping between the
+     * same two apps. A few seconds in one app and the order starts afresh.
+     */
+    private var sideList: List<String> = emptyList()
+    private var sideIndex = 0
+    private var sideLastSwitch = 0L
+    private var side: SideCard? = null
+    /** The app a finished sideways swipe is waiting to see in front before its slide goes away. */
+    private var sideWaitFor: String? = null
+    private val sideGiveUp = Runnable { sideWaitFor = null; removeSide() }
+
+    /** Only apps that can be opened, as Recent apps shows them (not system screens used in passing). */
+    private fun openable(pkgs: List<String>): List<String> =
+        pkgs.filter { runCatching { packageManager.getLaunchIntentForPackage(it) != null }.getOrDefault(false) }
+
+    /** The last real app (one you can open) seen in front. */
+    private var lastApp: String? = null
+    private val appCache = HashMap<String, Boolean>()
+    private fun isApp(pkg: String): Boolean = appCache.getOrPut(pkg) {
+        runCatching { packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+    }
+
+    @Volatile private var recentCache: List<String>? = null
+    @Volatile private var recentCacheAt = 0L
+
+    /** The app in front when the finger landed. */
+    private var sideFront: String? = null
+
+    private fun findPrevious() {
+        // A finger landing while the last switch is still settling carries on from where it went.
+        val pending = sideWaitFor
+        if (pending != null) { main.removeCallbacks(sideGiveUp); sideWaitFor = null; removeSide() }
+        sideFront = pending ?: frontPackage?.takeIf { it != packageName && isApp(it) } ?: lastApp?.takeIf { frontPackage != packageName }
+            ?: frontPackage?.takeIf { it != packageName }
+            ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                ?.takeIf { it != packageName && it != "com.android.systemui" } ?: frontPackage
+        val front = sideFront ?: return
+        val live = sideList.isNotEmpty() && SystemClock.uptimeMillis() - sideLastSwitch < SIDE_SESSION_MS &&
+            sideList.getOrNull(sideIndex) == front
+        if (live) { prefetchSide(); return }
+        sideList = emptyList(); sideIndex = 0
+        runCatching {
+            worker.execute {
+                // Reading usage history is slow: reuse it for a few seconds of swiping.
+                val now = SystemClock.uptimeMillis()
+                val recent = recentCache?.takeIf { now - recentCacheAt < 4000 }
+                    ?: runCatching { openable(RecentApps.recentPackages(this, 16)).take(10) }.getOrNull()?.also { recentCache = it; recentCacheAt = now }
+                    ?: return@execute
+                val l = listOf(front) + recent.filter { it != front }
+                main.post { if (sideFront == front && sideList.isEmpty()) { sideList = l; sideIndex = 0; prefetchSide() } }
+            }
+        }
+    }
+
+    /** Right: one app further back. Left: one forward (none past the newest). */
+    private fun sideTarget(right: Boolean): String? =
+        sideList.getOrNull(sideIndex + if (right) 1 else -1)?.takeIf { it != packageName }
+
+    /** Pictures of the apps either side, read from storage ahead of the swipe (never on the main thread mid-swipe). */
+    private val sideShots = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    private fun prefetchSide() {
+        val around = (sideIndex - 1..sideIndex + 2).mapNotNull { sideList.getOrNull(it) }
+        if (around.isEmpty()) return
+        runCatching {
+            worker.execute {
+                for (p in around) if (!sideShots.containsKey(p)) {
+                    val b = runCatching { (Snapshots.shots[p] ?: Snapshots.readFromDisk(this, listOf(p))[p])?.asAndroidBitmap() }.getOrNull()
+                    if (b != null) sideShots[p] = b
+                }
+                // Keep only a handful in memory.
+                if (sideShots.size > 6) sideShots.keys.filter { it !in around }.forEach { sideShots.remove(it) }
+            }
+        }
+    }
+
+    private fun shotOf(pkg: String?): Bitmap? = pkg?.let { p ->
+        if (lastShotPkg == p && lastShot != null) lastShot
+        else sideShots[p] ?: runCatching { Snapshots.shots[p]?.asAndroidBitmap() }.getOrNull()
+    }
+
+    /**
+     * Both apps side by side under the finger: the one in front slides away and the other follows
+     * it in from the side the finger moves away from, each a little smaller while moving.
+     */
+    @SuppressLint("ViewConstructor")
+    private inner class SideCard(context: Context, val current: Bitmap?, val other: Bitmap?) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val blank = Paint().apply { color = Color.rgb(28, 28, 30) }
+        private val curPic = RoundedPicture()
+        private val otherPic = RoundedPicture()
+        private val rect = RectF()
+        var shift = 0f
+            set(v) { field = v; invalidate() }
+
+        private fun card(canvas: Canvas, bmp: Bitmap?, cx: Float, cw: Float, ch: Float, r: Float) {
+            rect.set(cx - cw / 2f, height / 2f - ch / 2f, cx + cw / 2f, height / 2f + ch / 2f)
+            if (bmp == null) canvas.drawRoundRect(rect, r, r, blank)
+            else (if (bmp === current) curPic else otherPic).draw(canvas, bmp, rect, r)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val gap = 18 * d
+            val p = (abs(shift) / (w + gap)).coerceIn(0f, 1f)
+            // Dips a little in size mid-move and is full size again once the other app is in place.
+            val sc = 1f - 0.08f * (p * 6f).coerceAtMost(1f) * (1f - p)
+            val cw = w * sc
+            val ch = height * sc
+            val r = 26 * d * (1f - p) + 12 * d
+            canvas.drawColor(Color.BLACK)
+            val cx = w / 2f + shift
+            card(canvas, current, cx, cw, ch, r)
+            if (shift != 0f) card(canvas, other, cx - kotlin.math.sign(shift) * (cw + gap), cw, ch, r)
+        }
+    }
+
+    private fun overlayParams() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+        if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        title = "Home gestures card"
+    }
+
+    private fun showSide(target: String): SideCard? {
+        side?.let { return it }
+        val v = SideCard(this, shotOf(sideFront ?: frontPackage), shotOf(target))
+        if (runCatching { getSystemService(WindowManager::class.java).addView(v, overlayParams()) }.isFailure) return null
+        side = v
+        return v
+    }
+
+    private fun removeSide() {
+        val v = side ?: return
+        side = null
+        runCatching { getSystemService(WindowManager::class.java).removeView(v) }
+    }
+
+    private fun animateSide(to: Float, ms: Long, end: () -> Unit) {
+        val v = side ?: run { end(); return }
+        android.animation.ValueAnimator.ofFloat(v.shift, to).apply {
+            duration = ms
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+            addUpdateListener { a -> v.shift = a.animatedValue as Float }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = end()
+            })
+            start()
+        }
+    }
+
+    /** Opens [target] under the slide that already showed the move; the system's own would go its own way. */
+    private fun switchTo(target: String, right: Boolean) {
+        val from = sideFront ?: frontPackage
+        val launch = packageManager.getLaunchIntentForPackage(target)
+        if (launch == null) { removeSide(); return }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        // Android swaps the apps underneath at once (its own slide would show through ours).
+        val started = runCatching { startActivity(launch, ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle()) }.isSuccess
+        // Android doesn't always announce an app it brings back to the front: we know which it is.
+        if (started) { frontPackage = target; sideFront = target; lastApp = target }
+        val at = sideList.indexOf(target)
+        if (at >= 0) sideIndex = at
+        else if (from != null) { sideList = listOf(from, target); sideIndex = 1 }
+        sideLastSwitch = SystemClock.uptimeMillis()
+        // Our slide steps aside once the app is really on screen (or after a moment at most).
+        sideWaitFor = target
+        main.postDelayed(sideGiveUp, 900)
+    }
+
+    /** A sideways swipe ended far enough: finish the slide, then switch; with no slide, switch with a plain slide-in. */
+    private fun finishSide(right: Boolean) {
+        val target = sideTarget(right)
+        val v = side
+        if (target == null && sideList.isNotEmpty()) {
+            // The last app (or the newest) already: nothing further, spring back.
+            animateSide(0f, 200) { removeSide() }
+            return
+        }
+        if (target == null) {
+            // The history wasn't ready yet: look it up now and switch without the live slide.
+            animateSide(0f, 150) { removeSide() }
+            val front = sideFront ?: frontPackage
+            runCatching {
+                worker.execute {
+                    if (!right || front == null) return@execute
+                    val l = runCatching { listOf(front) + openable(RecentApps.recentPackages(this, 16)).filter { it != front }.take(10) }.getOrNull()
+                    val p = l?.getOrNull(1) ?: return@execute
+                    main.post { sideList = l; sideIndex = 0; switchTo(p, right) }
+                }
+            }
+            return
+        }
+        if (v == null) { switchTo(target, right); return }
+        val gap = 18 * resources.displayMetrics.density
+        animateSide((if (right) 1f else -1f) * (v.width + gap), 210) { switchTo(target, right) }
     }
 
     @SuppressLint("ViewConstructor")
@@ -279,6 +758,49 @@ class NavGestureService : AccessibilityService() {
         private var y0 = 0f
         private var armed = false
         private var fired = false
+        /** This swipe has already asked for a picture; one per swipe is enough. */
+        private var captureAsked = false
+        private var downAt = 0L
+        private var lastUp = 0f
+
+        /** The picture for this swipe has come in: show it under the finger if still swiping up. */
+        fun shotArrived() {
+            if (downAt == 0L) return
+            updateCard(lastUp)
+        }
+
+        val tracking: Boolean get() = downAt != 0L
+        private var behindAsked = false
+
+        private fun updateCard(up: Float) {
+            if (fired && card == null) return
+            val pkg = sideFront ?: frontPackage
+            if (pkg == null || pkg == packageName) return
+            // The picture taken for this swipe; until it's in, the app's latest stored one.
+            val fresh = if (lastShotPkg == pkg && lastShotAt >= downAt) lastShot else null
+            val shot = fresh ?: (if (lastShotPkg == pkg) lastShot else null)
+                ?: sideShots[pkg] ?: runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull() ?: return
+            if (up < 8 * d) { if (card != null) card?.progress = 0f; return }
+            val c = card ?: showCard(shot) ?: return
+            if (fresh != null && c.bmp !== fresh) c.bmp = fresh
+            if (!behindAsked) {
+                behindAsked = true
+                // The same order Recent apps will show, read fresh, so the cards behind don't change.
+                runCatching {
+                    worker.execute {
+                        val next = runCatching { openable(RecentApps.recentPackages(this@NavGestureService, 8)).filter { it != pkg }.take(2) }.getOrNull()
+                            ?: return@execute
+                        val shots = next.mapNotNull { p ->
+                            sideShots[p] ?: runCatching { (Snapshots.shots[p] ?: Snapshots.readFromDisk(this@NavGestureService, listOf(p))[p])?.asAndroidBitmap() }.getOrNull()
+                        }
+                        if (shots.size == next.size) main.post { if (card === c) c.behind = shots }
+                    }
+                }
+            }
+            // Follows the finger: about half the screen's height of swipe brings it to card size.
+            c.progress = (up / (rootView.resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1.15f)
+            c.lift = up
+        }
         /** Recent finger positions (time, y), to tell a pause from a swipe: a real finger never stops dead. */
         private val trail = ArrayDeque<Pair<Long, Float>>()
         private val check = object : Runnable {
@@ -288,7 +810,9 @@ class NavGestureService : AccessibilityService() {
                 // A pause of about a tenth of a second (a little wobble allowed) opens Recent apps.
                 val window = trail.filter { now - it.first <= 110 }
                 val spread = if (window.isEmpty()) 0f else window.maxOf { it.second } - window.minOf { it.second }
-                if (window.size >= 2 && now - window.first().first >= 80 && spread < 16 * d) {
+                // A finger held dead still may send no moves at all: that is a pause too.
+                val stillNoMoves = window.isEmpty() && trail.isNotEmpty() && now - trail.last().first >= 80
+                if (stillNoMoves || (window.size >= 2 && now - window.first().first >= 80 && spread < 16 * d)) {
                     fired = true
                     performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT)
                     openSwitcher()
@@ -311,7 +835,9 @@ class NavGestureService : AccessibilityService() {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    x0 = e.rawX; y0 = e.rawY; armed = false; fired = false
+                    x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; captureAsked = false; behindAsked = false
+                    downAt = SystemClock.uptimeMillis(); lastUp = 0f
+                    findPrevious()
                     trail.clear()
                     trail.addLast(SystemClock.uptimeMillis() to e.rawY)
                 }
@@ -320,25 +846,47 @@ class NavGestureService : AccessibilityService() {
                     trail.addLast(now to e.rawY)
                     while (trail.size > 2 && now - trail.first().first > 400) trail.removeFirst()
                     val up = y0 - e.rawY
+                    lastUp = up
+                    val dx = e.rawX - x0
+                    if (up > abs(dx)) updateCard(up)
+                    // Sideways: both apps follow the finger.
+                    if (!armed && card == null && abs(dx) > 20 * d && abs(dx) > up * 1.2f) {
+                        val target = sideTarget(dx > 0)
+                        val v = side ?: target?.let { showSide(it) }
+                        v?.shift = dx
+                    }
                     if (!armed && up > 40 * d && up > abs(e.rawX - x0)) {
                         armed = true
                         postDelayed(check, 20)
                     }
                     // Picture the app while the finger is still moving, so lifting acts at once.
-                    if (up > 16 * d || abs(e.rawX - x0) > 24 * d) startCapture()
+                    // Once only: a slow swipe would otherwise take picture after picture, and once
+                    // Recent apps has opened mid-swipe the screen shows Home, not the app.
+                    if (!captureAsked && !fired && (up > 16 * d || abs(e.rawX - x0) > 24 * d)) {
+                        captureAsked = true
+                        startCapture()
+                    }
                 }
                 MotionEvent.ACTION_UP -> {
                     removeCallbacks(check)
                     val up = y0 - e.rawY
                     val side = e.rawX - x0
+                    downAt = 0L
                     when {
+                        // Recent apps took over from the card: let it draw, then step aside.
                         fired -> Unit
-                        up > 48 * d && up > abs(side) -> goHome()
-                        abs(side) > 80 * d && abs(side) > abs(up) * 1.5f -> previousApp(forward = side > 0)
+                        up > 48 * d && up > abs(side) -> {
+                            val c = card
+                            if (c == null) goHome() else closeIntoIcon(c)
+                        }
+                        abs(side) > 80 * d && abs(side) > abs(up) * 1.5f -> { removeCard(); finishSide(right = side > 0) }
+                        this@NavGestureService.side != null -> animateSide(0f, 200) { removeSide() }
+                        // Not far enough: the app springs back to full screen.
+                        card != null -> animateCard(leave = false, to = 0f, ms = 200) { removeCard() }
                     }
                     armed = false
                 }
-                MotionEvent.ACTION_CANCEL -> { removeCallbacks(check); armed = false }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(check); armed = false; downAt = 0L; if (!fired) removeCard(); removeSide() }
             }
             return true
         }
@@ -419,6 +967,11 @@ class NavGestureService : AccessibilityService() {
     }
 
     companion object {
+        /** How much the app shrinks by the time it's card-sized (matches Recent apps' front card). */
+        private const val CARD_SHRINK = 0.40f
+        /** How long after a sideways switch the next swipe still walks the same app order. */
+        private const val SIDE_SESSION_MS = 6000L
+
         const val BAR_DP = 48
         /** A light tick when swipe-and-pause opens Recent apps, like iPhone's soft tap; not a long buzz. */
         private val HAPTIC_FEEDBACK_ENABLED_CONSTANT =

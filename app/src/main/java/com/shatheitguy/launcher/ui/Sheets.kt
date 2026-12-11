@@ -53,11 +53,9 @@ import androidx.core.graphics.drawable.toBitmap
 import com.shatheitguy.launcher.BuildConfig
 import com.shatheitguy.launcher.core.WidgetSize
 import com.shatheitguy.launcher.data.Badges
-import com.shatheitguy.launcher.data.ICONS_BUILTIN
 import com.shatheitguy.launcher.data.ICON_LOOK_AUTO
 import com.shatheitguy.launcher.data.ICON_LOOK_DARK
 import com.shatheitguy.launcher.data.ICON_LOOK_LIGHT
-import com.shatheitguy.launcher.data.ICONS_SYSTEM
 import com.shatheitguy.launcher.data.IconPack
 import com.shatheitguy.launcher.data.SwipeDownAction
 import com.shatheitguy.launcher.data.Widgets

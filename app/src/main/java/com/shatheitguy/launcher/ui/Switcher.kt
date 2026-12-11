@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -53,6 +51,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -68,16 +70,21 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
     val fromApp = ui.switcherFrom?.let { Snapshots.shots[it] }
     AnimatedVisibility(
         visible = ui.switcherOpen,
-        enter = if (fromApp != null) androidx.compose.animation.EnterTransition.None else fadeIn(tween(180)) + scaleIn(tween(260), initialScale = 0.94f),
+        // From the Home Screen the cards slide in from the right (see SwitcherCarousel); only the
+        // dimmed backdrop fades in here.
+        enter = if (fromApp != null) androidx.compose.animation.EnterTransition.None else fadeIn(tween(200)),
         exit = fadeOut(tween(150)) + scaleOut(tween(180), targetScale = 0.96f),
     ) {
-        val zoom = remember { androidx.compose.animation.core.Animatable(if (fromApp != null) 0f else 1f) }
+        // Carry on from where the swipe left the picture: the zoom's scale runs from 1 to 0.6.
+        // Handed over already settled (scale 0.6): no zoom at all, the cards are simply there.
+        val startT = ((1f - ui.switcherFromScale) / 0.4f).coerceIn(0f, 1f)
+        val zoom = remember { androidx.compose.animation.core.Animatable(if (fromApp != null) startT else 1f) }
         LaunchedEffect(Unit) {
             if (fromApp != null) zoom.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f))
             ui.switcherFrom = null
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (fromApp == null) 1f else (zoom.value * 1.6f - 0.3f).coerceIn(0f, 1f) }) {
-            SwitcherContent(vm, ui, host, m)
+            SwitcherContent(vm, ui, host, m, slideIn = fromApp == null)
         }
         if (fromApp != null && zoom.value < 0.995f) ZoomingApp(fromApp, zoom.value)
     }
@@ -112,13 +119,19 @@ private fun ZoomingApp(shot: androidx.compose.ui.graphics.ImageBitmap, t: Float)
 }
 
 @Composable
-private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics) {
+private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, slideIn: Boolean) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(RecentApps.hasAccess(context)) }
     var recent by remember { mutableStateOf<List<AppInfo>?>(null) }
     LaunchedEffect(ui.switcherOpen, ui.resumeCount) {
         access = RecentApps.hasAccess(context)
         val pkgs = withContext(Dispatchers.IO) { RecentApps.recentPackages(context) }
+        // Previews saved before Home last restarted.
+        val missing = pkgs.filter { it !in Snapshots.shots }
+        if (missing.isNotEmpty()) {
+            val saved = withContext(Dispatchers.IO) { Snapshots.readFromDisk(context, missing) }
+            saved.forEach { (pkg, img) -> if (pkg !in Snapshots.shots) Snapshots.put(pkg, img) }
+        }
         val byPkg = vm.apps.filter { !it.isWorkProfile }.groupBy { it.pkg }
         recent = pkgs.mapNotNull { byPkg[it]?.firstOrNull() }
     }
@@ -165,7 +178,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                     runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
                 }
                 SwitcherCarousel(
-                    vm, ui, host, recent!!,
+                    vm, ui, host, recent!!, slideIn,
                     onClose = { pkg ->
                         close(pkg)
                         recent = recent!!.filter { it.pkg != pkg }
@@ -179,33 +192,95 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
 }
 
 /**
- * iOS-style cards: a sideways carousel of big rounded cards showing each app's last screen, with
- * its icon and name above. Tap a card to open the app; swipe it up to close it.
+ * iOS-style cards: the newest app in front, older ones stacked behind it to the left. Swipe right
+ * to go back through them: cards on the left move slower than the one leaving to the right, so
+ * they fan out from the stack; letting go settles on the nearest card with the finger's speed.
+ * Tap a card to open the app; swipe it up to close it.
  */
 @Composable
 private fun SwitcherCarousel(
-    vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>,
+    vm: LauncherViewModel, ui: UiState, host: LauncherHost, apps: List<AppInfo>, slideIn: Boolean,
     onClose: (String) -> Unit,
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardH = maxHeight * 0.60f
         val cardW = cardH * (maxWidth / maxHeight)
-        LazyRow(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = (maxWidth - cardW) / 2),
-            horizontalArrangement = Arrangement.spacedBy(28.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val cardWPx = with(density) { cardW.toPx() }
+        val gapPx = with(density) { 22.dp.toPx() }
+        // How far apart stacked cards sit, and how far a card leaving to the right travels.
+        val behind = cardWPx * 0.52f
+        val ahead = cardWPx + gapPx
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        /** Scroll position in cards: 0 = newest in front, 1 = the one before it, and so on. */
+        // Opened from the Home Screen, the cards sweep in from the right and settle into the
+        // stack, as on iOS; opened from an app, its picture zooms into the front card instead.
+        val pos = remember { androidx.compose.animation.core.Animatable(if (slideIn) 1.4f else 0f) }
+        LaunchedEffect(Unit) {
+            if (pos.value > 0f) pos.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.88f, stiffness = 230f))
+        }
+        val last = (apps.size - 1).coerceAtLeast(0).toFloat()
+        // A card closed at the end of the stack: slide back onto the last one left.
+        LaunchedEffect(apps.size) {
+            if (pos.value > last) pos.animateTo(last, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f))
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(apps.size) {
+                    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    detectHorizontalDragGestures(
+                        onDragStart = { tracker.resetTracking(); scope.launch { pos.stop() } },
+                        onHorizontalDrag = { change, dx ->
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            // The card under the finger follows it: stacked cards move at the
+                            // stacked spacing, past the front one at the full spacing.
+                            val unit = if (pos.value < 0f) ahead else behind
+                            var next = pos.value + dx / unit
+                            // Past either end the stack resists, like a rubber band.
+                            if (next < 0f) next = pos.value + dx / unit * 0.3f
+                            if (next > last) next = pos.value + dx / unit * 0.3f
+                            scope.launch { pos.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            val v = tracker.calculateVelocity().x / behind
+                            // Where a flick would coast to, then the nearest card to that.
+                            val target = kotlin.math.round(pos.value + v * 0.18f).coerceIn(0f, last)
+                            scope.launch {
+                                pos.animateTo(target, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 260f), initialVelocity = v)
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { pos.animateTo(kotlin.math.round(pos.value).coerceIn(0f, last), androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 260f)) }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            items(apps, key = { it.key }) { app ->
-                SwitcherCard(
-                    vm, ui, host, app, cardW, cardH,
-                    // Neighbours slide into the gap briskly; the closed card is already gone.
-                    Modifier.animateItem(
-                        fadeInSpec = null,
-                        placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 700f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold),
-                        fadeOutSpec = null,
-                    ),
-                ) { onClose(app.pkg) }
+            apps.forEachIndexed { index, app ->
+                androidx.compose.runtime.key(app.key) {
+                    // When a card is closed the ones behind it glide up a place instead of jumping.
+                    val slot by androidx.compose.animation.core.animateFloatAsState(
+                        index.toFloat(), androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 500f), label = "slot",
+                    )
+                    // d > 0: behind the front card (to the left); d < 0: already swiped past (right).
+                    val d = slot - pos.value
+                    if (d >= -1.6f && d <= 5f) SwitcherCard(
+                        vm, ui, host, app, cardW, cardH,
+                        Modifier
+                            .zIndex(-index.toFloat())
+                            .graphicsLayer {
+                                val dd = slot - pos.value
+                                translationX = if (dd >= 0f) -dd * behind else -dd * ahead
+                                val depth = dd.coerceIn(0f, 4f)
+                                val sc = 1f - depth * 0.035f
+                                scaleX = sc; scaleY = sc
+                                // The far end of the stack fades out instead of popping.
+                                alpha = (1f - (dd - 3.5f).coerceAtLeast(0f) / 1.5f).coerceIn(0f, 1f)
+                            },
+                    ) { onClose(app.pkg) }
+                }
             }
         }
     }
@@ -225,6 +300,8 @@ private fun SwitcherCard(
     val hPx = with(density) { h.toPx() }
     val shot = Snapshots.shots[app.pkg]
     val shape = RoundedCornerShape(30.dp)
+    // Where the card is on screen, so the app opens by growing out of it.
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Column(
         modifier
             .width(w)
@@ -304,7 +381,8 @@ private fun SwitcherCard(
                 .shadow(24.dp, shape, clip = false)
                 .clip(shape)
                 .background(Color(0xFF1C1C1E))
-                .clickable { ui.switcherOpen = false; host.launch(app, null) },
+                .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+                .clickable { host.launch(app, cardBounds); ui.switcherOpen = false },
             contentAlignment = Alignment.Center,
         ) {
             if (shot != null) {
