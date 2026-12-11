@@ -267,7 +267,9 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         // Coming back from an app: the Home Screen settles in from slightly enlarged, like iOS.
         val zoom = remember { Animatable(1f) }
         LaunchedEffect(ui.returnCount) {
-            if (ui.returnCount > 0) {
+            // Swiped closed: the gesture already zoomed Home in; a second zoom would jump.
+            val byGesture = android.os.SystemClock.uptimeMillis() - com.shatheitguy.launcher.nav.HomeSignals.gestureClosedAt < 1500
+            if (ui.returnCount > 0 && !byGesture) {
                 zoom.snapTo(1.14f)
                 zoom.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 300f))
             }

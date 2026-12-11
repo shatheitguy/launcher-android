@@ -172,6 +172,9 @@ class NavGestureService : AccessibilityService() {
         private val picture = RoundedPicture()
         private val rect = RectF()
         private val homeRect = RectF()
+        /** Handing over to Recent apps: the backdrop gives way to its own (0 to 1); the card stays. */
+        var reveal = 0f
+            set(v) { field = v; invalidate() }
         private val homePaint = Paint(Paint.FILTER_BITMAP_FLAG)
         /** 0 = full screen, 1 = card size. */
         var progress = 0f
@@ -209,7 +212,7 @@ class NavGestureService : AccessibilityService() {
             // bit of the swipe, so only the card is seen, as on iOS.
             // Closing: Home (with its wallpaper) is ready underneath by about a third of the way in.
             val home = homeShot
-            val cover = if (home != null)
+            val cover = (1f - reveal) * if (home != null)
                 (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.55f) / 0.45f).coerceIn(0f, 1f))
             else
                 (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.3f) / 0.5f).coerceIn(0f, 1f))
@@ -551,6 +554,7 @@ class NavGestureService : AccessibilityService() {
 
     /** Home comes up at once underneath, and the app's card shrinks into its icon there. */
     private fun closeIntoIcon(c: LiveCard) {
+        HomeSignals.gestureClosedAt = SystemClock.uptimeMillis()
         val pkg = sideFront ?: frontPackage
         // Home settles in with a slight zoom, as on iOS, while the card flies into the icon.
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
@@ -611,7 +615,17 @@ class NavGestureService : AccessibilityService() {
             if (settled && drawn && awaitingSwitcher) {
                 awaitingSwitcher = false
                 main.removeCallbacks(switcherGiveUp)
-                if (card === c) removeCard()
+                if (card === c) {
+                    // The backdrop blends into Recent apps' own over a moment, then the card goes.
+                    android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 110
+                        addUpdateListener { a -> c.reveal = a.animatedValue as Float }
+                        addListener(object : android.animation.AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: android.animation.Animator) { if (card === c) removeCard() }
+                        })
+                        start()
+                    }
+                }
             }
         }
         awaitingSwitcher = true

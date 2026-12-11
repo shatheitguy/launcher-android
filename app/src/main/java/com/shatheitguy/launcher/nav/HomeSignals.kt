@@ -18,4 +18,7 @@ object HomeSignals {
     @Volatile var onHomeIdle: (() -> Unit)? = null
 
     fun homeIdle() { onHomeIdle?.invoke() }
+
+    /** The gestures are closing an app into its icon (with their own zoom): Home skips its own. */
+    @Volatile var gestureClosedAt = 0L
 }
