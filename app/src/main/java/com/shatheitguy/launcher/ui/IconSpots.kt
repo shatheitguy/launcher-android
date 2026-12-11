@@ -6,37 +6,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Where each app's icon sits on the Home Screen right now, so swiping an app closed can shrink it
- * into its own icon, as on iOS. Only icons fully on screen count (other pages are off to the side).
+ * Where each app's icon sits on the Home Screen, so swiping an app closed can shrink it into its
+ * own icon, as on iOS. Nothing is worked out while you use Home: icons only register themselves,
+ * and their place is measured once, when an app closes. Main thread only for [find].
  */
 object IconSpots {
-    private val spots = ConcurrentHashMap<Any, Pair<Set<String>, RectF>>()
+    private val spots = ConcurrentHashMap<Any, Pair<Set<String>, CoordsHolder>>()
 
-    internal fun put(owner: Any, pkgs: Set<String>, r: RectF) { spots[owner] = pkgs to r }
+    internal fun put(owner: Any, pkgs: Set<String>, coords: CoordsHolder) { spots[owner] = pkgs to coords }
     internal fun remove(owner: Any) { spots.remove(owner) }
 
-    /** The on-screen icon for [pkg] (an app's own icon before a folder holding it), or null. */
+    /** The icon for [pkg] fully on screen now (an app's own icon before a folder holding it), or null. */
     fun find(pkg: String, screenW: Int, screenH: Int): RectF? {
-        val on = spots.values.filter { (p, r) ->
-            pkg in p && r.width() > 1f && r.left >= -1f && r.top >= -1f && r.right <= screenW + 1f && r.bottom <= screenH + 1f
+        var folder: RectF? = null
+        for ((pkgs, holder) in spots.values) {
+            if (pkg !in pkgs) continue
+            val lc = holder.value ?: continue
+            if (!lc.isAttached) continue
+            val b = runCatching { lc.boundsInWindow() }.getOrNull() ?: continue
+            // Fully visible only: an icon cut off at the page edge is on another page.
+            val whole = b.width >= lc.size.width - 1f && b.height >= lc.size.height - 1f
+            if (!whole || b.left < -1f || b.top < -1f || b.right > screenW + 1f || b.bottom > screenH + 1f) continue
+            val r = RectF(b.left, b.top, b.right, b.bottom)
+            if (pkgs.size == 1) return r
+            if (folder == null) folder = r
         }
-        return (on.firstOrNull { it.first.size == 1 } ?: on.firstOrNull())?.second?.let { RectF(it) }
+        return folder
     }
 }
 
-/** Records this icon's place on screen for the apps it opens ([keys] are app keys). */
-fun Modifier.iconSpot(keys: List<String>): Modifier = composed {
+/** Registers this icon (its [coords]) for the apps it opens ([keys] are app keys). Costs nothing per frame. */
+fun Modifier.iconSpot(keys: List<String>, coords: CoordsHolder): Modifier = composed {
     val owner = remember { Any() }
     val pkgs = remember(keys) { keys.map { it.substringBefore('/') }.toSet() }
-    DisposableEffect(owner) { onDispose { IconSpots.remove(owner) } }
-    onGloballyPositioned {
-        val b = it.boundsInWindow()
-        // Fully visible only: an icon cut off by the page edge is mid-scroll, not a landing spot.
-        if (b.width >= it.size.width - 1f) IconSpots.put(owner, pkgs, RectF(b.left, b.top, b.right, b.bottom))
-        else IconSpots.remove(owner)
+    DisposableEffect(owner, pkgs) {
+        IconSpots.put(owner, pkgs, coords)
+        onDispose { IconSpots.remove(owner) }
     }
+    this
 }

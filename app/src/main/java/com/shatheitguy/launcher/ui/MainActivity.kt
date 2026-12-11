@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override val badgeAccess: Boolean get() = badgeAccessState
 
     override fun launch(app: AppInfo, bounds: Rect?) {
+        com.shatheitguy.launcher.nav.HomeSignals.leavingHome()
         if (Actions.launch(this, app, window.decorView, bounds)) {
             leftForApp = true
             ui.launching = true
@@ -205,6 +206,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override fun uninstall(app: AppInfo) = Actions.uninstall(this, app)
     override fun startShortcut(s: ShortcutInfo, bounds: Rect?) {
         leftForApp = true
+        com.shatheitguy.launcher.nav.HomeSignals.leavingHome()
         Actions.startShortcut(this, s, window.decorView, bounds)
     }
     override fun haptic() { window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
@@ -238,6 +240,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             com.shatheitguy.launcher.core.BuiltinWidget.WEATHER -> null
         } ?: return
         leftForApp = true
+        com.shatheitguy.launcher.nav.HomeSignals.leavingHome()
         Actions.start(this, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -236,6 +237,17 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         }
         LaunchedEffect(pagerState) {
             snapshotFlow { pagerState.isScrollInProgress }.collect { ui.pageScrolling = it }
+        }
+        // Home settled with nothing on top: the gestures keep a picture of it, so an app swiped up
+        // shrinks over the very screen it returns to (as on iOS), not over black.
+        LaunchedEffect(pagerState) {
+            snapshotFlow {
+                listOf(pagerState.isScrollInProgress, ui.anyOverlay, ui.jiggle, ui.launching, ui.resumeCount, pagerState.currentPage)
+            }.collectLatest { s ->
+                if (s[0] == true || s[1] == true || s[2] == true || s[3] == true) return@collectLatest
+                kotlinx.coroutines.delay(700)
+                com.shatheitguy.launcher.nav.HomeSignals.homeIdle()
+            }
         }
         WallpaperParallax(pagerState, homePages)
         val activeDrag = ui.drag
@@ -497,7 +509,7 @@ fun HomeItemView(
                     showMinus = jiggle,
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop),
-                    iconModifier = Modifier.trackCoords(coords).iconSpot(listOf(item.key)).jiggle(jiggle, jiggleTime, seed),
+                    iconModifier = Modifier.trackCoords(coords).iconSpot(listOf(item.key), coords).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }
@@ -526,7 +538,7 @@ fun HomeItemView(
                     showMinus = false,
                     cellWidth = m.cellW,
                     modifier = Modifier.padding(top = m.iconTop),
-                    iconModifier = Modifier.trackCoords(coords).iconSpot(item.apps).jiggle(jiggle, jiggleTime, seed),
+                    iconModifier = Modifier.trackCoords(coords).iconSpot(item.apps, coords).jiggle(jiggle, jiggleTime, seed),
                     pressed = pressed,
                 )
             }

@@ -8,4 +8,14 @@ object HomeSignals {
     @Volatile var onSwitcherDrawn: (() -> Unit)? = null
 
     fun switcherDrawn() { onSwitcherDrawn?.invoke() }
+
+    /** Home is about to open an app: anything the gestures still show must go first. Main thread. */
+    @Volatile var onLeavingHome: (() -> Unit)? = null
+
+    fun leavingHome() { onLeavingHome?.invoke() }
+
+    /** Home has settled on screen with nothing over it. Main thread. */
+    @Volatile var onHomeIdle: (() -> Unit)? = null
+
+    fun homeIdle() { onHomeIdle?.invoke() }
 }

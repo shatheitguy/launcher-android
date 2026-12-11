@@ -48,6 +48,9 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        // Opening an app from Home: a closing card must not linger over it.
+        HomeSignals.onLeavingHome = { clearOverlays() }
+        HomeSignals.onHomeIdle = { captureHome() }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
         applyNavMode()
@@ -109,6 +112,8 @@ class NavGestureService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        // Another app came up while a card was still closing (opened from a notification, say): drop the card.
+        if (card != null && !awaitingSwitcher && pkg != packageName && pkg != (sideFront ?: frontPackage) && isApp(pkg)) removeCard()
         // Our own swipe overlays appearing are not Home coming to the front.
         if (pkg == packageName && (card != null || side != null)) return
         if (pkg == sideWaitFor) {
@@ -166,6 +171,8 @@ class NavGestureService : AccessibilityService() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val picture = RoundedPicture()
         private val rect = RectF()
+        private val homeRect = RectF()
+        private val homePaint = Paint(Paint.FILTER_BITMAP_FLAG)
         /** 0 = full screen, 1 = card size. */
         var progress = 0f
             set(v) { field = v; invalidate() }
@@ -201,9 +208,21 @@ class NavGestureService : AccessibilityService() {
             // The app itself is still there underneath: a dark backdrop covers it within the first
             // bit of the swipe, so only the card is seen, as on iOS.
             // Closing: Home (with its wallpaper) is ready underneath by about a third of the way in.
-            val cover = (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) *
-                (1f - ((toIcon - 0.3f) / 0.5f).coerceIn(0f, 1f))
-            canvas.drawColor(Color.argb((235 * cover).toInt(), 8, 8, 10))
+            val home = homeShot
+            val cover = if (home != null)
+                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.55f) / 0.45f).coerceIn(0f, 1f))
+            else
+                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.3f) / 0.5f).coerceIn(0f, 1f))
+            if (home != null) {
+                // The Home Screen behind the app, a little zoomed and dimmed as on iOS; it settles to
+                // its real size as the app closes, and darkens into Recent apps' backdrop on a pause.
+                val z = 1f + 0.06f * (1f - toIcon) * (progress * 2f).coerceIn(0f, 1f)
+                homeRect.set(w / 2f * (1 - z), h / 2f * (1 - z), w / 2f * (1 + z), h / 2f * (1 + z))
+                homePaint.alpha = (255 * cover).toInt()
+                canvas.drawBitmap(home, null, homeRect, homePaint)
+                val dim = (0.30f * (1f - toIcon) + 0.45f * settle).coerceIn(0f, 0.8f)
+                canvas.drawColor(Color.argb((255 * dim * cover).toInt(), 0, 0, 0))
+            } else canvas.drawColor(Color.argb((235 * cover).toInt(), 8, 8, 10))
             // Following the finger: shrinking and rising. Settled: exactly Recent apps' front card
             // (60% of the screen, centred under its 42 dp name row, 30 dp corners).
             val dragScale = scale * (1f - 0.55f * leaving)
@@ -298,10 +317,57 @@ class NavGestureService : AccessibilityService() {
 
 
 
+    /** A picture of the Home Screen as it was last left: the backdrop while an app is swiped up. Memory only. */
+    @Volatile private var homeShot: Bitmap? = null
+    private var homeShotAsked = 0L
+
+    private fun captureHome() {
+        if (Build.VERSION.SDK_INT < 30 || frontPackage != packageName || card != null || side != null || keyboardShown) return
+        val now = SystemClock.uptimeMillis()
+        if (now - homeShotAsked < 1500) return
+        homeShotAsked = now
+        captureHomeApi30()
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private fun captureHomeApi30() {
+        runCatching {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, worker, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    runCatching {
+                        val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        if (hw != null) {
+                            val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
+                            hw.recycle()
+                            val small = Bitmap.createScaledBitmap(soft, soft.width / 2, soft.height / 2, true)
+                            if (small !== soft) soft.recycle()
+                            // Only if Home is still what's in front (not an app that opened meanwhile).
+                            main.post { if (frontPackage == packageName) homeShot = small }
+                        }
+                    }
+                    result.hardwareBuffer.close()
+                }
+                override fun onFailure(errorCode: Int) = Unit
+            })
+        }
+    }
+
+    /** Takes down whatever the gestures are showing, at once. */
+    private fun clearOverlays() {
+        awaitingSwitcher = false
+        main.removeCallbacks(switcherGiveUp)
+        main.removeCallbacks(sideGiveUp)
+        sideWaitFor = null
+        removeCard()
+        removeSide()
+    }
+
     override fun onDestroy() {
         main.removeCallbacks(sideGiveUp)
         main.removeCallbacks(switcherGiveUp)
         com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = null
+        HomeSignals.onLeavingHome = null
+        HomeSignals.onHomeIdle = null
         removeCard()
         removeSide()
         runCatching { contentResolver.unregisterContentObserver(navObserver) }
@@ -468,7 +534,8 @@ class NavGestureService : AccessibilityService() {
         // Home settles in with a slight zoom, as on iOS, while the card flies into the icon.
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        if (runCatching { startActivity(home, ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.stay).toBundle()) }.isFailure)
+        val enter = if (homeShot != null) R.anim.stay else R.anim.home_enter
+        if (runCatching { startActivity(home, ActivityOptions.makeCustomAnimation(this, enter, R.anim.stay).toBundle()) }.isFailure)
             performGlobalAction(GLOBAL_ACTION_HOME)
         val dm = resources.displayMetrics
         c.iconSpot = pkg?.let { com.shatheitguy.launcher.ui.IconSpots.find(it, dm.widthPixels, dm.heightPixels) }
