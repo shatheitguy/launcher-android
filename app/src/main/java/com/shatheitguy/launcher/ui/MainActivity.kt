@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun launch(app: AppInfo, bounds: Rect?) {
         com.shatheitguy.launcher.nav.HomeSignals.leavingHome()
+        com.shatheitguy.launcher.nav.HomeSignals.opened(app.pkg)
         if (Actions.launch(this, app, window.decorView, bounds)) {
             leftForApp = true
             ui.launching = true

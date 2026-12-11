@@ -28,6 +28,12 @@ object HomeSignals {
      */
     @Volatile var homeInFront = false
 
+    /** The app Home (or the gestures) last opened, and when (uptime): a lock screen may come up first. */
+    @Volatile var openedPkg: String? = null
+    @Volatile var openedAt = 0L
+
+    fun opened(pkg: String) { openedPkg = pkg; openedAt = android.os.SystemClock.uptimeMillis() }
+
     /** Home has drawn its first frames after coming back to the front. Main thread. */
     @Volatile var onHomeDrawn: (() -> Unit)? = null
 

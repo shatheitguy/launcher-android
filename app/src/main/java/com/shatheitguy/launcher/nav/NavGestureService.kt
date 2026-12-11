@@ -64,9 +64,36 @@ class NavGestureService : AccessibilityService() {
      * that launcher gone nothing draws them. Home draws its own bar in 3-button mode.
      */
     private fun applyNavMode() {
+        if (lockScreenUp) return
         val bar = !gestureMode()
         if (strip != null && stripIsBar != bar) removeStrip()
         addStrip(bar)
+    }
+
+    /**
+     * A phone's App Lock screen won't start its fingerprint check by itself while another app's
+     * window is drawn over it (a guard against fake prompts): while one is up, Home's bar steps
+     * aside completely (Android's own navigation works underneath) and comes back after.
+     */
+    private var lockScreenUp = false
+    private var lockPkg: String? = null
+
+    private fun stepAsideForLock(on: Boolean, pkg: String? = null) {
+        if (on == lockScreenUp) return
+        lockScreenUp = on
+        if (on) { lockPkg = pkg; clearOverlays(); removeStrip() }
+        else { lockPkg = null; applyNavMode() }
+    }
+
+    private val lockNames = Regex("(?i)(applock|app_lock|lockactivity|lockscreen|confirmlock|unlockactivity|biometric|fingerprint)")
+
+    /** A lock screen: named like one, or another app's screen coming up right as an app was opened. */
+    private fun isLockScreen(pkg: String, cls: String): Boolean {
+        if (pkg == packageName || pkg.contains("inputmethod") || pkg.contains("keyboard")) return false
+        if (lockNames.containsMatchIn(cls) || pkg.contains("applock", ignoreCase = true)) return true
+        if (pkg == "com.android.systemui") return false
+        val opened = HomeSignals.openedPkg ?: return false
+        return pkg != opened && SystemClock.uptimeMillis() - HomeSignals.openedAt < 2500
     }
 
     private fun removeStrip() {
@@ -111,6 +138,9 @@ class NavGestureService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForKeyboard(); return }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString().orEmpty()
+        if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
+        else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
         // Another app came up while a card was still closing (opened from a notification, say): drop the card.
         if (card != null && !awaitingSwitcher && pkg != packageName && pkg != (sideFront ?: frontPackage) && isApp(pkg)) removeCard()
@@ -897,7 +927,7 @@ class NavGestureService : AccessibilityService() {
         // Android swaps the apps underneath at once (its own slide would show through ours).
         val started = runCatching { startActivity(launch, ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle()) }.isSuccess
         // Android doesn't always announce an app it brings back to the front: we know which it is.
-        if (started) { frontPackage = target; sideFront = target; lastApp = target }
+        if (started) { frontPackage = target; sideFront = target; lastApp = target; HomeSignals.opened(target) }
         val at = sideList.indexOf(target)
         if (at >= 0) sideIndex = at
         else if (from != null) { sideList = listOf(from, target); sideIndex = 1 }
