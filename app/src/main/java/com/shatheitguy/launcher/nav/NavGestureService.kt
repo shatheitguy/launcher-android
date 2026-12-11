@@ -109,12 +109,6 @@ class NavGestureService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
-        if (pkg == packageName && awaitingSwitcher && event.className?.toString() == MainActivity::class.java.name) {
-            // Recent apps is up: a frame or two for it to draw, then the card steps aside.
-            awaitingSwitcher = false
-            main.removeCallbacks(switcherGiveUp)
-            main.postDelayed({ if (!awaitingSwitcher) removeCard() }, 90)
-        }
         // Our own swipe overlays appearing are not Home coming to the front.
         if (pkg == packageName && (card != null || side != null)) return
         if (pkg == sideWaitFor) {
@@ -294,7 +288,7 @@ class NavGestureService : AccessibilityService() {
                 else { v.progress = f; v.lift = if (from > 0f) lift0 * f / from else 0f }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) = end()
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (card === v) end() }
             })
             start()
         }
@@ -307,6 +301,7 @@ class NavGestureService : AccessibilityService() {
     override fun onDestroy() {
         main.removeCallbacks(sideGiveUp)
         main.removeCallbacks(switcherGiveUp)
+        com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = null
         removeCard()
         removeSide()
         runCatching { contentResolver.unregisterContentObserver(navObserver) }
@@ -423,7 +418,6 @@ class NavGestureService : AccessibilityService() {
                             }
                             soft.recycle()
                             removeHandle(small)
-                            Snapshots.saveToDisk(this@NavGestureService, pkg, small)
                             val image = small.asImageBitmap()
                             val at = SystemClock.uptimeMillis()
                             main.post {
@@ -431,6 +425,11 @@ class NavGestureService : AccessibilityService() {
                                 lastShot = small; lastShotPkg = pkg; lastShotAt = at
                                 (strip as? StripView)?.shotArrived()
                             }
+                            // Ready to use now; saving it (slow compression) needn't hold anything up.
+                            result.hardwareBuffer.close()
+                            done()
+                            Snapshots.saveToDisk(this@NavGestureService, pkg, small)
+                            return
                         }
                     }
                     result.hardwareBuffer.close()
@@ -466,10 +465,10 @@ class NavGestureService : AccessibilityService() {
     /** Home comes up at once underneath, and the app's card shrinks into its icon there. */
     private fun closeIntoIcon(c: LiveCard) {
         val pkg = sideFront ?: frontPackage
-        // A normal (but motionless) transition, so the wallpaper comes up with Home, not after it.
+        // Home settles in with a slight zoom, as on iOS, while the card flies into the icon.
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        if (runCatching { startActivity(home, ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle()) }.isFailure)
+        if (runCatching { startActivity(home, ActivityOptions.makeCustomAnimation(this, R.anim.home_enter, R.anim.stay).toBundle()) }.isFailure)
             performGlobalAction(GLOBAL_ACTION_HOME)
         val dm = resources.displayMetrics
         c.iconSpot = pkg?.let { com.shatheitguy.launcher.ui.IconSpots.find(it, dm.widthPixels, dm.heightPixels) }
@@ -489,7 +488,7 @@ class NavGestureService : AccessibilityService() {
         }
     }
 
-    private fun openSwitcher() = captureFront { openSwitcherNow() }
+    private fun openSwitcher() { if (card != null) openSwitcherNow() else captureFront { openSwitcherNow() } }
 
     /** The settled card is waiting for Recent apps to come up underneath it. */
     private var awaitingSwitcher = false
@@ -526,8 +525,17 @@ class NavGestureService : AccessibilityService() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
                     if (card !== c) return
                     awaitingSwitcher = true
+                    com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = {
+                        main.post {
+                            if (awaitingSwitcher) {
+                                awaitingSwitcher = false
+                                main.removeCallbacks(switcherGiveUp)
+                                if (card === c) removeCard()
+                            }
+                        }
+                    }
                     open()
-                    main.postDelayed(switcherGiveUp, 900)
+                    main.postDelayed(switcherGiveUp, 600)
                 }
             })
             start()
@@ -690,7 +698,7 @@ class NavGestureService : AccessibilityService() {
             interpolator = android.view.animation.DecelerateInterpolator(1.5f)
             addUpdateListener { a -> v.shift = a.animatedValue as Float }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) = end()
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (side === v) end() }
             })
             start()
         }
@@ -835,6 +843,12 @@ class NavGestureService : AccessibilityService() {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // A new swipe starts clean: a card still settling or closing from the last one goes.
+                    if (card != null) {
+                        awaitingSwitcher = false
+                        main.removeCallbacks(switcherGiveUp)
+                        removeCard()
+                    }
                     x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; captureAsked = false; behindAsked = false
                     downAt = SystemClock.uptimeMillis(); lastUp = 0f
                     findPrevious()
