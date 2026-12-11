@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
         super.onResume()
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
+        // Two frames on, Home is really on screen: the gestures' closing card can step aside.
+        window.decorView.postOnAnimation { window.decorView.postOnAnimation { com.shatheitguy.launcher.nav.HomeSignals.homeDrawn() } }
         lifecycleScope.launch { vm.weather.refresh() }
         defaultHomeState = Actions.isDefaultHome(this)
         vm.repo.refreshDatedIcons()

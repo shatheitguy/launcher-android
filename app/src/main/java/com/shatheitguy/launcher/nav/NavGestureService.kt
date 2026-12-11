@@ -213,9 +213,9 @@ class NavGestureService : AccessibilityService() {
             // Closing: Home (with its wallpaper) is ready underneath by about a third of the way in.
             val home = homeShot
             val cover = (1f - reveal) * if (home != null)
-                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.55f) / 0.45f).coerceIn(0f, 1f))
+                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving)
             else
-                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving) * (1f - ((toIcon - 0.3f) / 0.5f).coerceIn(0f, 1f))
+                (progress * 5f).coerceIn(0f, 1f).coerceAtLeast(settle) * (1f - leaving)
             if (home != null) {
                 // The Home Screen behind the app, a little zoomed and dimmed as on iOS; it settles to
                 // its real size as the app closes, and darkens into Recent apps' backdrop on a pause.
@@ -415,6 +415,7 @@ class NavGestureService : AccessibilityService() {
         com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = null
         HomeSignals.onLeavingHome = null
         HomeSignals.onHomeIdle = null
+        HomeSignals.onHomeDrawn = null
         removeCard()
         removeSide()
         runCatching { contentResolver.unregisterContentObserver(navObserver) }
@@ -578,6 +579,28 @@ class NavGestureService : AccessibilityService() {
     /** Home comes up at once underneath, and the app's card shrinks into its icon there. */
     private fun closeIntoIcon(c: LiveCard) {
         HomeSignals.gestureClosedAt = SystemClock.uptimeMillis()
+        // The picture of Home behind the card stays until the real Home has drawn, then gives way
+        // to it; never on a timer, which on a busy moment showed a half-drawn screen.
+        var drawn = false
+        var shrunk = false
+        var revealed = false
+        val giveUp = Runnable { if (card === c) removeCard() }
+        val finish = { if (shrunk && revealed) { main.removeCallbacks(giveUp); if (card === c) removeCard() } }
+        val reveal = {
+            if (!drawn && card === c) {
+                drawn = true
+                android.animation.ValueAnimator.ofFloat(c.reveal, 1f).apply {
+                    duration = 140
+                    addUpdateListener { a -> c.reveal = a.animatedValue as Float }
+                    addListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) { revealed = true; finish() }
+                    })
+                    start()
+                }
+            }
+        }
+        HomeSignals.onHomeDrawn = { main.post { reveal() } }
+        main.postDelayed(giveUp, 1200)
         val pkg = sideFront ?: frontPackage
         // Home settles in with a slight zoom, as on iOS, while the card flies into the icon.
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(packageName)
@@ -597,7 +620,7 @@ class NavGestureService : AccessibilityService() {
                 c.toIcon = a.animatedValue as Float
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) { if (card === c) removeCard() }
+                override fun onAnimationEnd(animation: android.animation.Animator) { shrunk = true; finish() }
             })
             start()
         }

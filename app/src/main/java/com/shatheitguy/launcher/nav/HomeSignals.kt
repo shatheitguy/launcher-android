@@ -21,4 +21,9 @@ object HomeSignals {
 
     /** The gestures are closing an app into its icon (with their own zoom): Home skips its own. */
     @Volatile var gestureClosedAt = 0L
+
+    /** Home has drawn its first frames after coming back to the front. Main thread. */
+    @Volatile var onHomeDrawn: (() -> Unit)? = null
+
+    fun homeDrawn() { onHomeDrawn?.invoke() }
 }
