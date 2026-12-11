@@ -1095,7 +1095,21 @@ class NavGestureService : AccessibilityService() {
                         fired -> Unit
                         up > 48 * d && up > abs(side) -> {
                             val c = card
-                            if (c == null) goHome() else closeIntoIcon(c)
+                            if (c != null) closeIntoIcon(c)
+                            else {
+                                // A quick flick, over before the card came up: close the same way
+                                // anyway (the picture is a moment away), so every close looks alike.
+                                val lift = up
+                                captureFront {
+                                    val pkg = sideFront ?: frontPackage
+                                    val shot = if (card == null && pkg != null && pkg != packageName) shotOf(pkg) else null
+                                    val made = card ?: shot?.let { showCard(it) }?.apply {
+                                        progress = (lift / (rootView.resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1.15f)
+                                        this.lift = lift
+                                    }
+                                    if (made != null) closeIntoIcon(made) else goHomeNow()
+                                }
+                            }
                         }
                         abs(side) > 80 * d && abs(side) > abs(up) * 1.5f -> { removeCard(); finishSide(right = side > 0) }
                         this@NavGestureService.side != null -> animateSide(0f, 200) { removeSide() }
