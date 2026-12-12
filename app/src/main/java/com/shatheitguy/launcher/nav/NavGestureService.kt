@@ -80,9 +80,33 @@ class NavGestureService : AccessibilityService() {
 
     private fun stepAsideForLock(on: Boolean, pkg: String? = null) {
         if (on == lockScreenUp) return
+        main.removeCallbacks(lockCheck)
         lockScreenUp = on
-        if (on) { lockPkg = pkg; clearOverlays(); removeStrip() }
+        if (on) { lockPkg = pkg; lockSince = SystemClock.uptimeMillis(); clearOverlays(); removeStrip(); main.postDelayed(lockCheck, 250) }
         else { lockPkg = null; applyNavMode() }
+    }
+
+    private var lockSince = 0L
+    /** A screen that kept the bar away too long; ignored until another app comes to the front. */
+    private var lockIgnored: String? = null
+
+    /**
+     * The bar is never gone for long: the fingerprint check has started within a moment, so after
+     * 3 s (or as soon as the lock screen isn't the screen in front) the bar comes back. A screen
+     * wrongly taken for a lock screen can never leave the phone without Home's navigation.
+     */
+    private val lockCheck = object : Runnable {
+        override fun run() {
+            if (!lockScreenUp) return
+            val front = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            val gone = front != null && front != lockPkg && front != "com.android.systemui"
+            if (gone) stepAsideForLock(false)
+            else if (SystemClock.uptimeMillis() - lockSince > 3000) {
+                // Still up after 3 s: whatever this screen is, it doesn't send the bar away again.
+                lockIgnored = lockPkg
+                stepAsideForLock(false)
+            } else main.postDelayed(this, 250)
+        }
     }
 
     private val lockNames = Regex("(?i)(applock|app_lock|lockactivity|lockscreen|confirmlock|unlockactivity|biometric|fingerprint)")
@@ -90,6 +114,7 @@ class NavGestureService : AccessibilityService() {
     /** A lock screen: named like one, or another app's screen coming up right as an app was opened. */
     private fun isLockScreen(pkg: String, cls: String): Boolean {
         if (pkg == packageName || pkg.contains("inputmethod") || pkg.contains("keyboard")) return false
+        if (pkg == lockIgnored) return false
         if (lockNames.containsMatchIn(cls) || pkg.contains("applock", ignoreCase = true)) return true
         if (pkg == "com.android.systemui") return false
         val opened = HomeSignals.openedPkg ?: return false
@@ -139,6 +164,7 @@ class NavGestureService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
+        if (lockIgnored != null && pkg != lockIgnored && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) lockIgnored = null
         if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
