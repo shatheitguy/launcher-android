@@ -251,6 +251,11 @@ class NavGestureService : AccessibilityService() {
         }
         val arrived = pkg != frontPackage
         if (arrived && pkg != packageName) homeLeft()
+        // Another app (or Home) came to the front some other way than a sideways swipe (opened
+        // from Home, a notification or Recent apps): the app a sideways swipe began from no
+        // longer counts. Left set, it won over the app really in front, so swiping up went to
+        // the wrong card (the one before) and the app slid away instead of shrinking.
+        if (arrived && (pkg == packageName || isApp(pkg))) sideFront = null
         frontPackage = pkg
         // Opening some other app (not one being swiped through) starts the order afresh; a dialog
         // shown over an app by a system piece (Google's sign-in helper, permissions) doesn't count.
@@ -1017,6 +1022,12 @@ class NavGestureService : AccessibilityService() {
         // On the Home Screen or in Recent apps there's no app to swipe away from: like iOS, sideways
         // swipes along the bottom do nothing there.
         if (pending == null && homeFront()) { frontPackage = packageName; sideFront = null; sideList = emptyList(); return }
+        // Some apps never announce themselves (one still on its splash screen, say): ask Android
+        // which app owns the active window. Trusting the last announced app instead built the
+        // card from the app before, and Recent apps then centred that one.
+        if (pending == null) runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            ?.takeIf { it != frontPackage && it != packageName && it != "com.android.systemui" && isApp(it) }
+            ?.let { frontPackage = it; lastApp = it }
         sideFront = pending ?: frontPackage?.takeIf { isApp(it) } ?: lastApp
             ?: frontPackage
             ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
