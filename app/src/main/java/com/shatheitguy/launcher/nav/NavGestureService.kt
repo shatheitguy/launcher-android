@@ -250,6 +250,7 @@ class NavGestureService : AccessibilityService() {
             main.postDelayed({ removeSide() }, 120)
         }
         val arrived = pkg != frontPackage
+        if (arrived) frontArrivedAt = SystemClock.uptimeMillis()
         if (arrived && pkg != packageName) homeLeft()
         // Another app (or Home) came to the front some other way than a sideways swipe (opened
         // from Home, a notification or Recent apps): the app a sideways swipe began from no
@@ -754,6 +755,10 @@ class NavGestureService : AccessibilityService() {
         for (y in top until bottom) b.setPixels(row, 0, row.size, left, y, row.size, 1)
     }
 
+    /** When the app in front came up (uptime): see [startCaptureApi30]. */
+    @Volatile private var frontArrivedAt = 0L
+    private val captureWhenSettled = Runnable { if ((strip as? StripView)?.tracking == true) startCapture() }
+
     @androidx.annotation.RequiresApi(30)
     private fun startCaptureApi30() {
         val pkg = sideFront ?: frontPackage
@@ -762,6 +767,16 @@ class NavGestureService : AccessibilityService() {
         if (lastShotPkg == pkg && lastShot != null && SystemClock.uptimeMillis() - lastShotAt < 2000) return
         // The shade or a control-centre panel is over the app: keep the app's last good picture.
         if (screenCovered()) return
+        // The app came up only just now: its opening animation (from Home or a Recent apps card)
+        // may still be moving it into place, and a picture now shows it part way down the screen,
+        // which the card then showed as the app sliding down. Take it once that's over (if the
+        // finger is still down); until then the card uses the app's last good picture.
+        val since = SystemClock.uptimeMillis() - frontArrivedAt
+        if (pkg == frontPackage && since < ARRIVAL_SETTLE_MS) {
+            main.removeCallbacks(captureWhenSettled)
+            main.postDelayed(captureWhenSettled, ARRIVAL_SETTLE_MS - since)
+            return
+        }
         capturing = true
         val main = android.os.Handler(mainLooper)
         val done = {
@@ -1538,6 +1553,8 @@ class NavGestureService : AccessibilityService() {
     companion object {
         /** How much the app shrinks by the time it's card-sized (matches Recent apps' front card). */
         private const val CARD_SHRINK = 0.40f
+        /** How long an app's opening animation may still be moving it after it comes up. */
+        private const val ARRIVAL_SETTLE_MS = 500L
         /** Motorola's Personalize, which can't work once Motorola's own launcher is removed. */
         private const val PERSONALIZE = "com.motorola.personalize"
         /** How long after a sideways switch the next swipe still walks the same app order. */

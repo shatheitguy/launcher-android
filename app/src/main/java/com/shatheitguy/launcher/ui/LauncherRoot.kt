@@ -362,6 +362,25 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             if (ui.blurAtOnce && ui.blurHome) { androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }; ui.blurAtOnce = false }
         }
 
+        // Behind the App Library: the gesture service's blurred picture of the page it was swiped
+        // from (wallpaper and all), fading in as the Library slides over, as on iOS. Android's own
+        // blur of the wallpaper behind Home doesn't take effect on some phones, which left the
+        // Library over the sharp wallpaper, only darkened: it looked like a different screen.
+        val libPeek by remember(pagerState, homePages) {
+            androidx.compose.runtime.derivedStateOf { libraryFraction(pagerState, homePages, false) > 0f }
+        }
+        val libraryBackdrop by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, libPeek) {
+            value = if (libPeek) runCatching { com.shatheitguy.launcher.nav.HomeSignals.homeBlurNow?.invoke()?.asImageBitmap() }.getOrNull() else null
+        }
+        libraryBackdrop?.let { img ->
+            androidx.compose.foundation.Image(
+                img, null,
+                Modifier.fillMaxSize().graphicsLayer { alpha = libraryFraction(pagerState, homePages, dragging) },
+                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+            )
+        }
+
         Box(
             Modifier
                 .fillMaxSize()
