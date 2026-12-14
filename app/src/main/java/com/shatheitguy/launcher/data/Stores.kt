@@ -96,6 +96,13 @@ const val ICONS_SYSTEM = "system"
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
+    /** The Today View's widgets, top to bottom (see TodayWidget in TodayView.kt). */
+    private val _todayWidgets = MutableStateFlow(
+        (sp.getString("today_widgets", null) ?: "battery,screentime").split(',').filter { it.isNotBlank() }
+    )
+    val todayWidgets: StateFlow<List<String>> = _todayWidgets
+    fun setTodayWidgets(v: List<String>) { sp.edit().putString("today_widgets", v.joinToString(",")).apply(); _todayWidgets.value = v }
+
     private val _addNewToHome = MutableStateFlow(sp.getBoolean("add_new_to_home", true))
     val addNewToHome: StateFlow<Boolean> = _addNewToHome
     fun setAddNewToHome(v: Boolean) { sp.edit().putBoolean("add_new_to_home", v).apply(); _addNewToHome.value = v }

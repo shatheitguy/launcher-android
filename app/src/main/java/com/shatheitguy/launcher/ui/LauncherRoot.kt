@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidPath
@@ -293,7 +295,36 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         // full-screen blur out under a moving icon looks washed out and costs frames.
         val atOnce = ui.drag != null || (ui.blurAtOnce && ui.blurHome)
         val blurSpec = if (atOnce) snap<androidx.compose.ui.unit.Dp>() else tween(260)
-        val blur by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, blurSpec, label = "blur")
+        val blurIn by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, blurSpec, label = "blur")
+        // The Today View: swiping right on the first page pulls it in, blurring the Home Screen
+        // as far as it has come.
+        val today = remember { TodayPos() }
+        val scope = rememberCoroutineScope()
+        // Closed some other way (Back, Home): it slides away.
+        LaunchedEffect(ui.todayOpen) { if (!ui.todayOpen && today.value > 0f) today.animateTo(scope, 0f) }
+        val blur = if (today.value > 0f) maxOf(blurIn, 28.dp * today.value) else blurIn
+        val screenW = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
+        val todayPull = remember(pagerState) {
+            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                fun canPull() = pagerState.currentPage == 0 && ui.drag == null && !ui.jiggle
+                override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
+                    if (today.value <= 0f || !canPull()) return Offset.Zero
+                    val next = (today.value + available.x / screenW).coerceIn(0f, 1f)
+                    val used = (next - today.value) * screenW
+                    today.drag(next)
+                    return Offset(used, 0f)
+                }
+                override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
+                    if (available.x <= 0f || !canPull() || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return Offset.Zero
+                    today.drag(today.value + available.x / screenW)
+                    return Offset(available.x, 0f)
+                }
+                // The pager mustn't fling on while the Today View is being pulled; the finger
+                // lifting (below) settles it.
+                override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity =
+                    if (today.value > 0f) available else androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
         val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, if (atOnce) snap() else tween(260), label = "dim")
         // Once the blur is in, leaving Recent apps fades it out as usual.
         LaunchedEffect(ui.blurAtOnce, ui.blurHome) {
@@ -332,6 +363,25 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                         alpha = if (ui.homeCovered) 0f else (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f)
                     }
                     .then(if (blur > 0.5.dp && Build.VERSION.SDK_INT >= 31) Modifier.blur(blur) else Modifier)
+                    .nestedScroll(todayPull)
+                    // Watches (never takes) touches: when the finger lifts part way into the
+                    // Today View, it springs open after a short pull or a flick, else closes.
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            vt.addPosition(down.uptimeMillis, down.position)
+                            while (true) {
+                                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                ev.changes.firstOrNull()?.let { vt.addPosition(it.uptimeMillis, it.position) }
+                                if (ev.changes.none { it.pressed }) break
+                            }
+                            if (today.value > 0f && !ui.todayOpen) {
+                                val v = vt.calculateVelocity().x
+                                settleToday(scope, today, ui, v > 300f || (v > -300f && today.value > 0.18f))
+                            }
+                        }
+                    }
             ) {
                 HorizontalPager(
                     state = pagerState,
@@ -372,6 +422,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             if (ui.jiggle && !dragging && (!ui.anyOverlay || ui.editMenu)) EditBar(ui, m)
             DefaultHomeBanner(host, m, visible = !ui.jiggle && !ui.anyOverlay && host.showDefaultHomeHint && pagerState.currentPage < homePages)
 
+            TodayView(vm, ui, today, scope)
             FolderOverlay(vm, ui, host, m, jiggleTime)
             LibraryGroupOverlay(vm, ui, host, m)
             SearchOverlay(vm, ui, host, m)

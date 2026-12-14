@@ -374,6 +374,34 @@ private fun BatteryWidget(size: WidgetSize, unit: Float) {
         level in 0..20 -> Color(0xFFFF3B30)
         else -> Color(0xFF34C759)
     }
+    if (size != WidgetSize.SMALL) {
+        // Wide, as on iOS: this device's ring first, then empty rings for other devices.
+        Row(
+            Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(horizontal = d(14f, unit), vertical = d(18f, unit)),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top,
+        ) {
+            for (i in 0 until 4) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(d(66f, unit)), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val sw = this.size.minDimension * 0.1f
+                            val inset = sw / 2
+                            val arc = Size(this.size.width - sw, this.size.height - sw)
+                            drawArc(Color.White.copy(alpha = 0.16f), 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(sw))
+                            if (i == 0) drawArc(color, -90f, 360f * pct, false, Offset(inset, inset), arc, style = Stroke(sw, cap = StrokeCap.Round))
+                        }
+                        if (i == 0) DeviceGlyph(charging, Modifier.size(d(24f, unit)))
+                    }
+                    Spacer(Modifier.height(d(10f, unit)))
+                    BasicText(
+                        if (i != 0) " " else if (level < 0) "—" else "$level%",
+                        style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = u(17f, unit), fontWeight = FontWeight.Medium),
+                    )
+                }
+            }
+        }
+        return
+    }
     Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(d(16f, unit)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(d(84f, unit)), contentAlignment = Alignment.Center) {

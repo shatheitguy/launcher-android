@@ -164,13 +164,18 @@ class UiState(val vm: LauncherViewModel) {
     /** Pointer id of the press an item is handling, so the page behind it ignores that press. */
     var itemPointer: Long = -1
 
+    /** The Today View (widgets, left of the first page) is open. */
+    var todayOpen by mutableStateOf(false)
+    /** The Today View is being edited (touch and hold): widgets jiggle, with minus and plus. */
+    var todayEditing by mutableStateOf(false)
+
     val anyOverlay: Boolean
         get() = openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null ||
-            alert != null || widgetPicker || settingsOpen || editPages || editMenu
+            alert != null || widgetPicker || settingsOpen || editPages || editMenu || todayOpen
 
     /** Wallpaper/home blur: on whenever something sits on top of the Home Screen. */
     val blurHome: Boolean by derivedStateOf {
-        openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen || editPages
+        openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null || widgetPicker || settingsOpen || editPages || todayOpen
     }
 
     /** Package Recent apps was opened from (its picture zooms into its card), or null. */
@@ -223,6 +228,7 @@ class UiState(val vm: LauncherViewModel) {
             openFolderId != null -> closeFolder()
             libraryGroup != null -> libraryGroup = null
             searchOpen -> searchOpen = false
+            todayOpen -> todayOpen = false
             switcherOpen -> switcherOpen = false
             librarySearch -> librarySearch = false
             jiggle -> jiggle = false
@@ -237,7 +243,7 @@ class UiState(val vm: LauncherViewModel) {
         cancelDrag()
         alert = null; menu = null; settingsOpen = false; widgetPicker = false; editPages = false; editMenu = false
         renamingFolder = false; openFolderId = null; libraryGroup = null; searchOpen = false; switcherOpen = false
-        librarySearch = false; jiggle = false
+        librarySearch = false; jiggle = false; todayOpen = false
         if (alreadyOnHome && !hadSomething) requestPage(0)
         else if (!alreadyOnHome && currentPage != 0 && vm.layout?.let { currentPage >= it.pages.size } == true) {
             requestPage(0, animate = false)
