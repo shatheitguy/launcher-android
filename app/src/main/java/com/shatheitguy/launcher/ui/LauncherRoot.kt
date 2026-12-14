@@ -380,6 +380,9 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
             )
         }
+        // The App Library's dark backing, over the whole screen and fading in with the swipe.
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = libraryFraction(pagerState, homePages, dragging) }
+            .background(Color.Black.copy(alpha = ui.libraryScrim)))
 
         Box(
             Modifier

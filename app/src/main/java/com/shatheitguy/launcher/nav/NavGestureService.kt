@@ -771,8 +771,9 @@ class NavGestureService : AccessibilityService() {
         // may still be moving it into place, and a picture now shows it part way down the screen,
         // which the card then showed as the app sliding down. Take it once that's over (if the
         // finger is still down); until then the card uses the app's last good picture.
+        // With no good picture stored at all, one now is better than none.
         val since = SystemClock.uptimeMillis() - frontArrivedAt
-        if (pkg == frontPackage && since < ARRIVAL_SETTLE_MS) {
+        if (pkg == frontPackage && since < ARRIVAL_SETTLE_MS && shotOf(pkg) != null) {
             main.removeCallbacks(captureWhenSettled)
             main.postDelayed(captureWhenSettled, ARRIVAL_SETTLE_MS - since)
             return
@@ -824,20 +825,44 @@ class NavGestureService : AccessibilityService() {
                 override fun onFailure(errorCode: Int) {
                     android.util.Log.w("HomeShots", "screenshot of $pkg failed: $errorCode")
                     done()
+                    // Too soon after the last one (Home's own picture of the Home Screen, often):
+                    // try again as soon as Android allows, if the finger is still down.
+                    if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) main.postDelayed({
+                        if ((strip as? StripView)?.tracking == true && card?.bmp.let { it == null || it !== lastShot }) startCapture()
+                    }, 340)
                 }
             })
         }.onFailure { capturing = false; android.util.Log.w("HomeShots", "screenshot of $pkg not started", it) }
     }
 
     /** Runs [then] once the snapshot (if one is under way) is in, waiting at most a moment. */
-    private fun captureFront(then: () -> Unit) {
+    private fun captureFront(waitMs: Long = 90, then: () -> Unit) {
         startCapture()
         if (!capturing) { then(); return }
         var ran = false
         val once = { if (!ran) { ran = true; then() } }
         afterCapture += once
-        main.postDelayed({ afterCapture.remove(once); once() }, 90)
+        main.postDelayed({ afterCapture.remove(once); once() }, waitMs)
     }
+
+    /**
+     * A stand-in picture for an app with none yet (just opened, and too soon for Android to take
+     * another): its icon on a dark card. Closing then still shrinks into the icon, never Android's
+     * own close, which on some phones slides the app down the screen.
+     */
+    private fun placeholderShot(pkg: String): Bitmap? = runCatching {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels / 3; val h = dm.heightPixels / 3
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        cv.drawColor(android.graphics.Color.rgb(28, 28, 30))
+        val icon = packageManager.getApplicationIcon(pkg)
+        val side = (w * 0.28f).toInt()
+        val l = (w - side) / 2; val t = (h - side) / 2
+        icon.setBounds(l, t, l + side, t + side)
+        icon.draw(cv)
+        b
+    }.getOrNull()
 
     private fun goHome() = captureFront { goHomeNow() }
 
@@ -1301,7 +1326,8 @@ class NavGestureService : AccessibilityService() {
             val fresh = if (recent) lastShot else null
             if (fresh == null && capturing && SystemClock.uptimeMillis() - downAt < 300) return
             val shot = fresh ?: (if (lastShotPkg == pkg) lastShot else null)
-                ?: sideShots[pkg] ?: runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull() ?: return
+                ?: sideShots[pkg] ?: runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull()
+                ?: (if (!capturing) placeholderShot(pkg) else null) ?: return
             if (up < 8 * d) { if (card != null) card?.progress = 0f; return }
             val c = card ?: showCard(shot) ?: return
             if (fresh != null && c.bmp !== fresh) c.bmp = fresh
@@ -1449,9 +1475,9 @@ class NavGestureService : AccessibilityService() {
                                 // A quick flick, over before the card came up: close the same way
                                 // anyway (the picture is a moment away), so every close looks alike.
                                 val lift = up
-                                captureFront {
+                                captureFront(waitMs = 150) {
                                     val pkg = sideFront ?: frontPackage
-                                    val shot = if (card == null && pkg != null && pkg != packageName && !homeFront()) shotOf(pkg) else null
+                                    val shot = if (card == null && pkg != null && pkg != packageName && !homeFront()) shotOf(pkg) ?: placeholderShot(pkg) else null
                                     val made = card ?: shot?.let { showCard(it) }?.apply {
                                         progress = (lift / (rootView.resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1.15f)
                                         this.lift = lift

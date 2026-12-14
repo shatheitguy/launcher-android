@@ -109,7 +109,10 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
     )
     // In edit mode the + and Done buttons sit at the top; the search field moves down under them.
     val editShift by androidx.compose.animation.core.animateDpAsState(if (ui.jiggle) 44.dp else 0.dp, label = "editShift")
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim))) {
+    // Drawn by the Home Screen over the whole screen, fading in with the swipe (see LauncherRoot):
+    // on the page itself its edge slid in as a dark band.
+    ui.libraryScrim = scrim
+    Box(Modifier.fillMaxSize()) {
         // The top of the page (status bar and search field) on a calmer, darker band that fades
         // into the page, so wallpaper text up there doesn't sit around the field: one surface, as on iOS.
         Box(

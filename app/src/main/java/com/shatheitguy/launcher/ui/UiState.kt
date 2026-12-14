@@ -168,6 +168,8 @@ class UiState(val vm: LauncherViewModel) {
     var todayOpen by mutableStateOf(false)
     /** The Today View is being edited (touch and hold): widgets jiggle, with minus and plus. */
     var todayEditing by mutableStateOf(false)
+    /** How dark the App Library's backing is; drawn full screen by the Home Screen. */
+    var libraryScrim by androidx.compose.runtime.mutableFloatStateOf(0.42f)
     /** The Today View is on screen at all, even part way through a swipe. */
     var todayPeek by mutableStateOf(false)
 
