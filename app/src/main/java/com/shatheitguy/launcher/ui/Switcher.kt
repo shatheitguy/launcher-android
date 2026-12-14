@@ -172,7 +172,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
         }
         val byPkg = vm.apps.filter { !it.isWorkProfile }.groupBy { it.pkg }
         // Home's own Settings, as its own card: Home's icon, named Settings.
-        val settings = byPkg[context.packageName]?.firstOrNull()?.let {
+        val settings = withContext(Dispatchers.IO) { vm.repo.selfApp() }?.let {
             it.copy(label = "Settings", component = android.content.ComponentName(RecentApps.HOME_SETTINGS, "settings"))
         }
         recent = pkgs.mapNotNull { if (it == RecentApps.HOME_SETTINGS) settings else byPkg[it]?.firstOrNull() }

@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -120,7 +119,8 @@ fun SettingsScreen(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
                 .clickable(remember { MutableInteractionSource() }, null) {}
                 // Full height, under the status bar, with the content starting below it: no strip
                 // of the Home Screen showing above Settings.
-                .statusBarsPadding(),
+                // (the status bar's height even while it's hidden, so titles never sit under the camera)
+                .padding(top = m.topInset),
         ) {
             AnimatedContent(
                 ui.settingsPage,

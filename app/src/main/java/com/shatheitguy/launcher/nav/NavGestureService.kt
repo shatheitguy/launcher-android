@@ -167,10 +167,26 @@ class NavGestureService : AccessibilityService() {
         if (!force && now - homeSettingsAt < 1500) return
         homeSettingsAt = now
         runCatching {
+            // A quick fade, not Android's going-home animation: Settings is already showing
+            // when Home appears, instead of the Home Screen first.
+            val fade = android.app.ActivityOptions.makeCustomAnimation(this, android.R.anim.fade_in, android.R.anim.fade_out)
             startActivity(Intent(this, com.shatheitguy.launcher.ui.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(com.shatheitguy.launcher.ui.MainActivity.EXTRA_OPEN_SETTINGS, true))
+                .putExtra(com.shatheitguy.launcher.ui.MainActivity.EXTRA_OPEN_SETTINGS, true), fade.toBundle())
         }
+    }
+
+    /** Presses Close app on Android's crash message, retrying while its buttons are laid out. */
+    private fun closeCrashMessage(tries: Int) {
+        val done = runCatching {
+            windows.any { w ->
+                val root = w.root ?: return@any false
+                root.packageName == "android" &&
+                    root.findAccessibilityNodeInfosByViewId("android:id/aerr_close").firstOrNull()
+                        ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        }.getOrDefault(false)
+        if (!done && tries > 0) main.postDelayed({ closeCrashMessage(tries - 1) }, 80)
     }
 
     /** Android's "Personalize keeps stopping" (or "has stopped") message is on screen. */
@@ -184,8 +200,22 @@ class NavGestureService : AccessibilityService() {
     }
     private var personalizeLabel: String? = null
 
+    /** The tapped row in Android's Settings is its Personalize item (its title comes first). */
+    private fun personalizeTapped(event: AccessibilityEvent): Boolean {
+        val label = personalizeLabel ?: runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(PERSONALIZE, 0)).toString()
+        }.getOrNull()?.also { personalizeLabel = it } ?: return false
+        return event.text.firstOrNull()?.toString()?.trim() == label
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForKeyboard(); return }
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            // Settings > Personalize tapped: Home's own Settings opens straight away, before
+            // Personalize crashes (Android then closes Settings and shows the previous app).
+            if (event.packageName == "com.android.settings" && personalizeTapped(event)) openHomeSettings()
+            return
+        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
@@ -200,9 +230,9 @@ class NavGestureService : AccessibilityService() {
         // Any of its windows (its screen, or the one it shows as it restarts after crashing).
         if (pkg == PERSONALIZE) { openHomeSettings(); return }
         if (pkg == "android" && personalizeFailed(event)) {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            // After the message has gone, or the same Back would close Settings again.
-            main.postDelayed({ openHomeSettings(force = true) }, 450)
+            // Its own Close app button, not Back: Back would also close Settings behind it.
+            closeCrashMessage(6)
+            openHomeSettings()
             return
         }
         // Another app came up while a card was still closing (opened from a notification, say): drop the card.

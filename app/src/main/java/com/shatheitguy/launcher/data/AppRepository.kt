@@ -229,6 +229,22 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
         )
     }
 
+    /**
+     * Home's own entry (left out of [apps], so Home's icon isn't on its own Home Screen), with its
+     * icon in [icons]: Recent apps shows Home's Settings as a card with it. Call off the main thread.
+     */
+    fun selfApp(): AppInfo? {
+        selfApp?.let { if (it.key in icons) return it }
+        val user = Process.myUserHandle()
+        val a = runCatching { launcherApps.getActivityList(context.packageName, user).firstOrNull() }.getOrNull() ?: return null
+        val info = toInfo(a, user, userManager.getSerialNumberForUser(user))
+        val icon = runCatching { renderIcon(info) }.getOrNull()
+        if (icon != null) scope.launch(Dispatchers.Main) { icons[info.key] = icon }
+        selfApp = info
+        return info
+    }
+    @Volatile private var selfApp: AppInfo? = null
+
     private fun renderIcon(app: AppInfo): ImageBitmap {
         val info = launcherApps.resolveActivity(Intent(Intent.ACTION_MAIN).setComponent(app.component)
             .addCategory(Intent.CATEGORY_LAUNCHER), app.user)
