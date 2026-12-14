@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) { ui.settingsPage = SettingsPage.MAIN; ui.settingsOpen = true }
         if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.blurAtOnce = true; ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
         savedInstanceState?.let { b ->
@@ -104,7 +106,13 @@ class MainActivity : ComponentActivity(), LauncherHost {
         }
 
         lifecycleScope.launch {
-            snapshotFlow { ui.blurHome || ui.onLibrary }.collect { setWindowBlur(it) }
+            snapshotFlow { (ui.blurHome || ui.onLibrary) && !ui.homeCovered }.collect { setWindowBlur(it) }
+        }
+        // Settings opened, or closed with Done while on screen: it was just in use.
+        lifecycleScope.launch {
+            snapshotFlow { ui.settingsOpen }.collect { open ->
+                if (open || inFront) com.shatheitguy.launcher.data.RecentApps.homeSettingsAt = System.currentTimeMillis()
+            }
         }
         // Home's own Auto-Rotate: turns with the sensor even when Android's rotation is locked.
         lifecycleScope.launch {
@@ -147,6 +155,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
@@ -162,6 +171,31 @@ class MainActivity : ComponentActivity(), LauncherHost {
     override fun onPause() {
         super.onPause()
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = false
+        // Leaving for an app with Settings open: Settings goes into Recent apps as it was.
+        if (ui.settingsOpen) noteSettings()
+        inFront = false
+    }
+
+    /** Home is the screen in front (between onResume and onPause). */
+    private var inFront = false
+
+    /**
+     * Home's Settings was just in front: note when, for its place in Recent apps, and keep a
+     * picture of it for its card there.
+     */
+    private fun noteSettings() {
+        com.shatheitguy.launcher.data.RecentApps.homeSettingsAt = System.currentTimeMillis()
+        val v = window.decorView
+        if (v.width <= 0 || v.height <= 0) return
+        runCatching {
+            val k = 1f / 3f
+            val b = android.graphics.Bitmap.createBitmap((v.width * k).toInt(), (v.height * k).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(b)
+            c.drawColor(android.graphics.Color.BLACK)
+            c.scale(k, k)
+            v.draw(c)
+            com.shatheitguy.launcher.data.Snapshots.put(com.shatheitguy.launcher.data.RecentApps.HOME_SETTINGS, b.asImageBitmap())
+        }
     }
 
     override fun onStop() {
@@ -173,6 +207,14 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Going to Recent apps (or Home) from Settings on screen: Settings becomes a card there.
+        if (ui.settingsOpen && inFront) noteSettings()
+        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+            ui.home(alreadyOnHome = false)
+            ui.settingsPage = SettingsPage.MAIN
+            ui.settingsOpen = true
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_SWITCHER, false)) {
             ui.home(alreadyOnHome = false)
             ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM)
@@ -372,6 +414,8 @@ class MainActivity : ComponentActivity(), LauncherHost {
         const val REQ_LOCATION = 51
         /** Sent by Home gestures (swipe up and hold): show the App Switcher. */
         const val EXTRA_OPEN_SWITCHER = "com.shatheitguy.launcher.OPEN_SWITCHER"
+        /** Opens Home's own Settings (in place of a system screen that can't work with Home). */
+        const val EXTRA_OPEN_SETTINGS = "com.shatheitguy.launcher.OPEN_SETTINGS"
         /** The app Recent apps was opened from: its picture zooms down into its card. */
         const val EXTRA_SWITCHER_FROM = "com.shatheitguy.launcher.SWITCHER_FROM"
         /** How small the app's picture already is (the swipe shrank it), so the zoom carries on from there. */

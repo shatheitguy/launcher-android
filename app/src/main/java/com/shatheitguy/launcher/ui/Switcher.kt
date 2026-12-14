@@ -93,6 +93,10 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
                 .also { com.shatheitguy.launcher.nav.HomeSignals.switcherBackdrop = null }
         }
         val backdropDrawn = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+        // Once the picture is on screen, Home under it needn't be drawn; from the moment Recent
+        // apps starts closing, Home is drawn again so it's there as the picture fades.
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { ui.homeCovered = false } }
+        LaunchedEffect(ui.switcherOpen) { if (!ui.switcherOpen) ui.homeCovered = false }
         LaunchedEffect(Unit) {
             var n = 0
             while ((!view.hasWindowFocus() || (backdrop != null && !backdropDrawn.get())) && n++ < 40) androidx.compose.runtime.withFrameNanos { }
@@ -102,6 +106,7 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
             // shown: the card stays over it until then (it looks the same as the front card).
             kotlinx.coroutines.delay(200)
             com.shatheitguy.launcher.nav.HomeSignals.switcherDrawn()
+            if (backdrop != null && backdropDrawn.get() && ui.switcherOpen) ui.homeCovered = true
         }
         val zoom = remember { androidx.compose.animation.core.Animatable(if (fromApp != null) startT else 1f) }
         LaunchedEffect(Unit) {
@@ -166,7 +171,11 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
             saved.forEach { (pkg, img) -> if (pkg !in Snapshots.shots) Snapshots.put(pkg, img) }
         }
         val byPkg = vm.apps.filter { !it.isWorkProfile }.groupBy { it.pkg }
-        recent = pkgs.mapNotNull { byPkg[it]?.firstOrNull() }
+        // Home's own Settings, as its own card: Home's icon, named Settings.
+        val settings = byPkg[context.packageName]?.firstOrNull()?.let {
+            it.copy(label = "Settings", component = android.content.ComponentName(RecentApps.HOME_SETTINGS, "settings"))
+        }
+        recent = pkgs.mapNotNull { if (it == RecentApps.HOME_SETTINGS) settings else byPkg[it]?.firstOrNull() }
     }
     val p = palette()
     val title = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -208,7 +217,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
             else -> {
                 fun close(pkg: String) {
                     Snapshots.dismiss(context, pkg)
-                    runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
+                    if (pkg != RecentApps.HOME_SETTINGS) runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
                 }
                 SwitcherCarousel(
                     vm, ui, host, recent!!, slideIn,
@@ -415,7 +424,11 @@ private fun SwitcherCard(
                 .clip(shape)
                 .background(Color(0xFF1C1C1E))
                 .onGloballyPositioned { cardBounds = it.boundsInRoot() }
-                .clickable { host.launch(app, cardBounds); ui.switcherOpen = false },
+                .clickable {
+                    // Home's Settings opens again on the page it was left on.
+                    if (app.pkg == RecentApps.HOME_SETTINGS) { ui.switcherOpen = false; ui.settingsOpen = true }
+                    else { host.launch(app, cardBounds); ui.switcherOpen = false }
+                },
             contentAlignment = Alignment.Center,
         ) {
             if (shot != null) {

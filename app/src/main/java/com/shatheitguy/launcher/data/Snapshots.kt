@@ -15,7 +15,7 @@ object Snapshots {
     val shots = mutableStateMapOf<String, ImageBitmap>()
 
     /** Most pictures kept; the switcher never shows more cards than this, so older ones only cost memory. */
-    private const val MAX_SHOTS = 18
+    private const val MAX_SHOTS = 12
     /** Packages in [shots], least recently pictured first. Main thread only, like [shots]. */
     private val order = LinkedHashSet<String>()
 

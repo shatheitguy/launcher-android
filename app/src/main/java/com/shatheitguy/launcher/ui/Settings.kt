@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,7 +61,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,10 +115,12 @@ fun SettingsScreen(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
             Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .fillMaxHeight(0.94f)
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                .fillMaxHeight()
                 .background(bg)
-                .clickable(remember { MutableInteractionSource() }, null) {},
+                .clickable(remember { MutableInteractionSource() }, null) {}
+                // Full height, under the status bar, with the content starting below it: no strip
+                // of the Home Screen showing above Settings.
+                .statusBarsPadding(),
         ) {
             AnimatedContent(
                 ui.settingsPage,
@@ -248,6 +253,25 @@ private fun IconsPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(ICON_LOOK_AUTO to "Automatic", ICON_LOOK_LIGHT to "Light", ICON_LOOK_DARK to "Dark").forEach { (id, label) ->
                         AppearanceChoice(label, id, look == id, Modifier.weight(1f)) { vm.setIconLook(id) }
+                    }
+                }
+            }
+        }
+        // Android's own icon shape (notifications, quick settings, Settings), as the phone's
+        // Personalize screen set it before Home replaced the phone's launcher.
+        item {
+            val shapes = remember { com.shatheitguy.launcher.data.SystemTheme.shapes(context) }
+            val allowed = remember(ui.resumeCount) { com.shatheitguy.launcher.data.SystemTheme.canChange(context) }
+            var shape by remember(ui.resumeCount) { mutableStateOf(com.shatheitguy.launcher.data.SystemTheme.currentShape(context)) }
+            Group(
+                header = "System Icon Shape",
+                footer = if (allowed) "The shape of Android's own icons, in notifications, Quick Settings and Settings."
+                else "The shape of Android's own icons, in notifications, Quick Settings and Settings. Android lets Home change it only after a one-time step over USB: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS",
+            ) {
+                shapes.forEachIndexed { i, (pkg, label) ->
+                    if (i > 0) Divider(16.dp)
+                    CheckRow(label, shape == pkg, last = i == shapes.lastIndex) {
+                        if (allowed && com.shatheitguy.launcher.data.SystemTheme.setShape(context, pkg)) shape = pkg
                     }
                 }
             }

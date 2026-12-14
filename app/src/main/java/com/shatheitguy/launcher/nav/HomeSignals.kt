@@ -36,6 +36,12 @@ object HomeSignals {
      */
     @Volatile var homeInFront = false
 
+    /**
+     * The Home Screen page an app closing now comes back to (the page Home is settled on; from
+     * the App Library, the first page). Pictures of Home behind a closing app must show this page.
+     */
+    @Volatile var homePage = 0
+
     /** The app Home (or the gestures) last opened, and when (uptime): a lock screen may come up first. */
     @Volatile var openedPkg: String? = null
     @Volatile var openedAt = 0L

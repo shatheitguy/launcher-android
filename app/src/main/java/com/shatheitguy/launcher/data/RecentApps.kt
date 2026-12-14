@@ -14,6 +14,14 @@ import com.shatheitguy.launcher.core.RecentOrder
  * which only the person can grant, in Settings. Nothing leaves the device.
  */
 object RecentApps {
+    /**
+     * Home's own Settings, listed in Recent apps like an app (as Settings is on iOS) under this
+     * stand-in package name. [homeSettingsAt] is when it was last in front (wall clock, 0 = not
+     * since Home started), which places its card among the apps.
+     */
+    const val HOME_SETTINGS = "com.shatheitguy.launcher:settings"
+    @Volatile var homeSettingsAt = 0L
+
     fun hasAccess(context: Context): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
         @Suppress("DEPRECATION")
@@ -31,7 +39,7 @@ object RecentApps {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /** Packages of recently used apps, newest first, leaving out home screens and Home itself. */
-    fun recentPackages(context: Context, max: Int = 16): List<String> {
+    fun recentPackages(context: Context, max: Int = 12): List<String> {
         if (!hasAccess(context)) return emptyList()
         Snapshots.load(context)
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
@@ -45,6 +53,7 @@ object RecentApps {
             events.getNextEvent(e)
             if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt) out += e.packageName to e.timeStamp
         }
+        if (homeSettingsAt > Snapshots.clearedAt) out += HOME_SETTINGS to homeSettingsAt
         return RecentOrder.of(out, homePackages(context) + context.packageName, max, Snapshots.dismissed)
     }
 

@@ -160,6 +160,25 @@ class NavGestureService : AccessibilityService() {
         NavBar.heightDp = if (ime) 0 else (lp.height / d).toInt()
     }
 
+    private fun openHomeSettings() {
+        runCatching {
+            startActivity(Intent(this, com.shatheitguy.launcher.ui.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(com.shatheitguy.launcher.ui.MainActivity.EXTRA_OPEN_SETTINGS, true))
+        }
+    }
+
+    /** Android's "Personalize keeps stopping" (or "has stopped") message is on screen. */
+    private fun personalizeFailed(event: AccessibilityEvent): Boolean {
+        val label = personalizeLabel ?: runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(PERSONALIZE, 0)).toString()
+        }.getOrNull()?.also { personalizeLabel = it } ?: return false
+        val text = event.text.joinToString(" ")
+        // A system message from Android naming Personalize: its crash message.
+        return label.isNotBlank() && text.contains(label)
+    }
+    private var personalizeLabel: String? = null
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForKeyboard(); return }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -169,6 +188,17 @@ class NavGestureService : AccessibilityService() {
         if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        // Settings > Personalize opens Motorola's own Personalize screen, which needs Motorola's
+        // launcher (gone on this phone) and crashes: Home's own Settings opens instead.
+        // It usually fails before its screen even shows, so Android's "Personalize keeps stopping"
+        // message is what comes up: that is closed (as "Close app" does) and Home's Settings opens.
+        if (pkg == PERSONALIZE && cls.endsWith("SettingsPreferenceActivity")) { openHomeSettings(); return }
+        if (pkg == "android" && personalizeFailed(event)) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            // After the message has gone, or the same Back would close Settings again.
+            main.postDelayed({ openHomeSettings() }, 450)
+            return
+        }
         // Another app came up while a card was still closing (opened from a notification, say): drop the card.
         if (card != null && !awaitingSwitcher && pkg != packageName && pkg != (sideFront ?: frontPackage) && isApp(pkg)) removeCard()
         // Our own swipe overlays appearing are not Home coming to the front; Home's own screen is,
@@ -188,7 +218,11 @@ class NavGestureService : AccessibilityService() {
         // shown over an app by a system piece (Google's sign-in helper, permissions) doesn't count.
         if (pkg != packageName && isApp(pkg)) lastApp = pkg
         if (arrived && pkg != packageName && sideList.isNotEmpty() && pkg !in sideList && isApp(pkg)) sideList = emptyList()
-        (strip as? StripView)?.showHandle = pkg != packageName
+        (strip as? StripView)?.let { s ->
+            s.showHandle = pkg != packageName
+            // Dark line over a light app, light over a dark one, from the app's last picture.
+            if (pkg != packageName) runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull()?.let { s.inkFrom(it) }
+        }
     }
 
     // ---- The app following the finger, as on iOS ----
@@ -474,8 +508,12 @@ class NavGestureService : AccessibilityService() {
     /** The same, blurred, for settling into Recent apps' blurred backdrop. */
     @Volatile private var homeBlurUpright: Bitmap? = null
     @Volatile private var homeBlurSideways: Bitmap? = null
-    private fun homeShotFor(sideways: Boolean) = if (sideways) homeShotSideways else homeShotUpright
-    private fun homeBlurFor(sideways: Boolean) = if (sideways) homeBlurSideways else homeBlurUpright
+    /** Which page each picture shows: one of another page would jump to the real one at the end. */
+    @Volatile private var homePageUpright = -1
+    @Volatile private var homePageSideways = -1
+    private fun pictureFits(sideways: Boolean) = (if (sideways) homePageSideways else homePageUpright) == HomeSignals.homePage
+    private fun homeShotFor(sideways: Boolean) = (if (sideways) homeShotSideways else homeShotUpright)?.takeIf { pictureFits(sideways) }
+    private fun homeBlurFor(sideways: Boolean) = (if (sideways) homeBlurSideways else homeBlurUpright)?.takeIf { pictureFits(sideways) }
     private fun screenSideways() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
 
     /** A soft blur, cheaply: halve the picture again and again, then draw the tiny result stretched. */
@@ -525,10 +563,10 @@ class NavGestureService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 30 || !HomeSignals.homeInFront || card != null || side != null || keyboardShown) return
         if (screenCovered()) return
         val now = SystemClock.uptimeMillis()
-        // At most one picture a second and a half; one asked for sooner is taken then, not dropped,
+        // At most one picture every 0.7 s; one asked for sooner is taken then, not dropped,
         // or flicking to another page and back left the picture on the wrong page.
         main.removeCallbacks(captureLater)
-        if (now - homeShotAsked < 1500) { main.postDelayed(captureLater, homeShotAsked + 1500 - now); return }
+        if (now - homeShotAsked < 700) { main.postDelayed(captureLater, homeShotAsked + 700 - now); return }
         homeShotAsked = now
         captureHomeApi30()
     }
@@ -536,6 +574,7 @@ class NavGestureService : AccessibilityService() {
     @androidx.annotation.RequiresApi(30)
     private fun captureHomeApi30() {
         val gen = homeGen
+        val page = HomeSignals.homePage
         runCatching {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, worker, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
@@ -551,9 +590,9 @@ class NavGestureService : AccessibilityService() {
                             // faded over Home behind every close.
                             val blur = blurOf(small)
                             main.post {
-                                if (HomeSignals.homeInFront && gen == homeGen) {
-                                    if (small.width > small.height) { homeShotSideways = small; homeBlurSideways = blur }
-                                    else { homeShotUpright = small; homeBlurUpright = blur }
+                                if (HomeSignals.homeInFront && gen == homeGen && page == HomeSignals.homePage) {
+                                    if (small.width > small.height) { homeShotSideways = small; homeBlurSideways = blur; homePageSideways = page }
+                                    else { homeShotUpright = small; homeBlurUpright = blur; homePageUpright = page }
                                 }
                             }
                         }
@@ -711,6 +750,7 @@ class NavGestureService : AccessibilityService() {
                                 Snapshots.put(pkg, image)
                                 lastShot = small; lastShotPkg = pkg; lastShotAt = at
                                 (strip as? StripView)?.shotArrived()
+                                if (pkg == frontPackage) (strip as? StripView)?.inkFrom(small)
                             }
                             // Ready to use now; saving it (slow compression) needn't hold anything up.
                             result.hardwareBuffer.close()
@@ -1118,9 +1158,51 @@ class NavGestureService : AccessibilityService() {
     private inner class StripView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
         private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d }
         var showHandle = false
-            set(v) { if (field != v) { field = v; invalidate() } }
+            set(v) { if (field != v) { field = v; if (v) { main.removeCallbacks(hideLine); shown = 0f }; invalidate() } }
+        /** The app under the line is light: the line is drawn dark, as on iOS. */
+        private var onLight = false
+        /** How much of the line shows: in an app it stays out of sight until the edge is touched. */
+        private var shown = 0f
+        private var lineAnim: android.animation.ValueAnimator? = null
+        private val hideLine = Runnable { fadeLine(false) }
+
+        private fun fadeLine(on: Boolean) {
+            val to = if (on) 1f else 0f
+            if (shown == to && lineAnim == null) return
+            lineAnim?.cancel()
+            lineAnim = android.animation.ValueAnimator.ofFloat(shown, to).apply {
+                duration = if (on) 120 else 350
+                addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) { if (lineAnim === animation) lineAnim = null }
+                })
+                start()
+            }
+        }
+
+        /** Picks the line's colour from what the app shows just behind it. */
+        fun inkFrom(b: Bitmap) {
+            runCatching {
+                if (b.isRecycled || b.width < 4 || b.height < 4) return
+                val scale = b.height.toFloat() / resources.displayMetrics.heightPixels
+                val y0 = (b.height - 26 * d * scale).toInt().coerceIn(0, b.height - 1)
+                val x0 = (b.width * 0.3f).toInt(); val x1 = (b.width * 0.7f).toInt()
+                var sum = 0.0; var n = 0
+                var y = y0
+                while (y < b.height) {
+                    var x = x0
+                    while (x < x1) {
+                        val c = b.getPixel(x, y)
+                        sum += (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0
+                        n++; x += 4
+                    }
+                    y += 3
+                }
+                val light = n > 0 && sum / n > 0.58
+                if (light != onLight) { onLight = light; invalidate() }
+            }
+        }
         /** The keyboard is open: the strip is thin and the handle hidden (the keyboard has its own). */
         var keyboard = false
             set(v) { if (field != v) { field = v; invalidate() } }
@@ -1206,14 +1288,14 @@ class NavGestureService : AccessibilityService() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (!showHandle || keyboard) return
+            if (!showHandle || keyboard || shown <= 0f) return
+            // iOS's home indicator: a plain rounded line, no outline, dark over light apps and
+            // light over dark ones.
             val w = 134 * d
             val h = 5 * d
-            val r = RectF((width - w) / 2, height - 9 * d - h, (width + w) / 2, height - 9 * d)
-            pill.color = Color.argb(225, 255, 255, 255)
-            edge.color = Color.argb(70, 0, 0, 0)
+            val r = RectF((width - w) / 2, height - 8 * d - h, (width + w) / 2, height - 8 * d)
+            pill.color = if (onLight) Color.argb((200 * shown).toInt(), 0, 0, 0) else Color.argb((235 * shown).toInt(), 255, 255, 255)
             canvas.drawRoundRect(r, h / 2, h / 2, pill)
-            canvas.drawRoundRect(r, h / 2, h / 2, edge)
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -1233,6 +1315,8 @@ class NavGestureService : AccessibilityService() {
                         main.removeCallbacks(sideGiveUp)
                         removeSide()
                     }
+                    main.removeCallbacks(hideLine)
+                    fadeLine(true)
                     x0 = e.rawX; y0 = e.rawY; armed = false; fired = false; captureAsked = false; behindAsked = false
                     downAt = SystemClock.uptimeMillis(); lastUp = 0f
                     findPrevious()
@@ -1258,7 +1342,7 @@ class NavGestureService : AccessibilityService() {
                     }
                     if (!armed && up > 40 * d && up > abs(e.rawX - x0)) {
                         armed = true
-                        postDelayed(check, 20)
+                        this.postDelayed(check, 20)
                     }
                     // Picture the app while the finger is still moving, so lifting acts at once.
                     // Once only: a slow swipe would otherwise take picture after picture, and once
@@ -1270,6 +1354,8 @@ class NavGestureService : AccessibilityService() {
                 }
                 MotionEvent.ACTION_UP -> {
                     removeCallbacks(check)
+                    // The line goes out of sight again a moment after the finger lifts.
+                    main.removeCallbacks(hideLine); main.postDelayed(hideLine, 1200)
                     val up = y0 - e.rawY
                     val side = e.rawX - x0
                     downAt = 0L
@@ -1317,6 +1403,7 @@ class NavGestureService : AccessibilityService() {
                     armed = false
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(hideLine); main.postDelayed(hideLine, 1200)
                     android.util.Log.d("NavGesture", "cancelled by Android: up=${(lastUp / d).toInt()}dp fired=$fired")
                     removeCallbacks(check); armed = false; downAt = 0L; if (!fired) removeCard(); removeSide() }
             }
@@ -1401,6 +1488,8 @@ class NavGestureService : AccessibilityService() {
     companion object {
         /** How much the app shrinks by the time it's card-sized (matches Recent apps' front card). */
         private const val CARD_SHRINK = 0.40f
+        /** Motorola's Personalize, which can't work once Motorola's own launcher is removed. */
+        private const val PERSONALIZE = "com.motorola.personalize"
         /** How long after a sideways switch the next swipe still walks the same app order. */
         private const val SIDE_SESSION_MS = 6000L
 
@@ -1410,9 +1499,10 @@ class NavGestureService : AccessibilityService() {
             android.view.HapticFeedbackConstants.CLOCK_TICK
 
         fun isEnabled(context: Context): Boolean {
-            val me = ComponentName(context, NavGestureService::class.java).flattenToString()
+            val me = ComponentName(context, NavGestureService::class.java)
             val on = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            return on.split(':').any { it.equals(me, ignoreCase = true) }
+            // Android may store the short form (package/.nav.NavGestureService).
+            return on.split(':').any { ComponentName.unflattenFromString(it.trim()) == me }
         }
     }
 }

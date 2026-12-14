@@ -242,6 +242,12 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         // Home settled with nothing on top: the gestures keep a picture of it, so an app swiped up
         // shrinks over the very screen it returns to (as on iOS), not over black.
         // After the device turns, a fresh picture in the new orientation.
+        // The page an app closing now comes back to (from the App Library, the first page).
+        LaunchedEffect(pagerState, homePages) {
+            snapshotFlow { pagerState.settledPage }.collect { p ->
+                com.shatheitguy.launcher.nav.HomeSignals.homePage = if (p >= homePages) 0 else p
+            }
+        }
         LaunchedEffect(pagerState, m.spec.isLandscape) {
             snapshotFlow {
                 listOf(pagerState.isScrollInProgress, ui.anyOverlay, ui.jiggle, ui.launching, ui.resumeCount, pagerState.currentPage)
@@ -250,7 +256,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                 // Not on the App Library: closing an app opened from there comes back to the first
                 // page, so a picture of the Library would be the wrong screen.
                 if (pagerState.currentPage >= homePages) return@collectLatest
-                kotlinx.coroutines.delay(700)
+                kotlinx.coroutines.delay(300)
                 com.shatheitguy.launcher.nav.HomeSignals.homeIdle()
             }
         }
@@ -323,7 +329,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                     .graphicsLayer {
                         val s = zoom.value * launchPush
                         scaleX = s; scaleY = s
-                        alpha = (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f)
+                        alpha = if (ui.homeCovered) 0f else (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f)
                     }
                     .then(if (blur > 0.5.dp && Build.VERSION.SDK_INT >= 31) Modifier.blur(blur) else Modifier)
             ) {

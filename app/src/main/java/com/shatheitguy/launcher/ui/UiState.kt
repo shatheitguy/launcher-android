@@ -134,6 +134,11 @@ class UiState(val vm: LauncherViewModel) {
      * dimmed, so the real blur is there at once rather than fading in from a sharp Home (a flash).
      */
     var blurAtOnce by mutableStateOf(false)
+    /**
+     * Recent apps' own blurred picture of Home covers the whole screen: Home underneath can't be
+     * seen, so it isn't drawn (or blurred) at all, which keeps the phone smooth.
+     */
+    var homeCovered by mutableStateOf(false)
     /** Bumped every time Home comes back to the front, so screens can re-check permissions. */
     var resumeCount by mutableIntStateOf(0)
     var menu by mutableStateOf<MenuState?>(null)
