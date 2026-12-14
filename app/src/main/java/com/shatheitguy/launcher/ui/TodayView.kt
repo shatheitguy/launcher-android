@@ -80,7 +80,7 @@ class TodayPos {
         job?.cancel()
         val from = value
         job = scope.launch {
-            androidx.compose.animation.core.animate(from, target, animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f)) { v, _ -> value = v }
+            androidx.compose.animation.core.animate(from, target, animationSpec = spring(dampingRatio = 1f, stiffness = 1100f)) { v, _ -> value = v }
         }
     }
 }
@@ -126,7 +126,7 @@ fun TodayView(vm: LauncherViewModel, ui: UiState, today: TodayPos, scope: Corout
         Modifier
             .fillMaxSize()
             // A darker veil over the blurred Home Screen, fading in with the swipe.
-            .background(Color.Black.copy(alpha = 0.42f * f))
+            .background(Color.Black.copy(alpha = 0.38f * f))
             .draggable(
                 drag, Orientation.Horizontal, enabled = !editing,
                 onDragStopped = { v -> settleToday(scope, today, ui, v > 400f || (v > -400f && today.value > 0.5f)) },
@@ -156,6 +156,7 @@ fun TodayView(vm: LauncherViewModel, ui: UiState, today: TodayPos, scope: Corout
             }
             val weather by vm.weather.now.collectAsState()
             val allowed by vm.weather.allowed.collectAsState()
+            androidx.compose.runtime.CompositionLocalProvider(LocalWidgetGlass provides true) {
             widgets.forEachIndexed { i, w ->
                 Box(Modifier.widthIn(max = 520.dp).fillMaxWidth().jiggle(editing, time, w.id.hashCode(), 0.6f)) {
                     val wide = Modifier.fillMaxWidth()
@@ -170,6 +171,7 @@ fun TodayView(vm: LauncherViewModel, ui: UiState, today: TodayPos, scope: Corout
                         vm.prefs.setTodayWidgets(ids.filterIndexed { k, _ -> k != i })
                     }
                 }
+            }
             }
             if (widgets.isEmpty()) {
                 BasicText(
@@ -310,7 +312,7 @@ private fun ScreenTimeWidget(vm: LauncherViewModel, ui: UiState, modifier: Modif
     Column(
         modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF1C1C1E).copy(alpha = 0.86f))
+            .background(Color(0xFF1C1C1E).copy(alpha = 0.5f))
             .then(if (usage == null) Modifier.clickable { Actions.start(context, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } else Modifier)
             .padding(16.dp),
     ) {

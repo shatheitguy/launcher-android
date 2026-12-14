@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -91,6 +92,12 @@ fun BuiltinWidgetView(
     }
 }
 
+/** Widgets drawn as tinted glass (the Today View): their cards let the blur show through. */
+val LocalWidgetGlass = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+private fun tileBg(c: Color): Color = if (LocalWidgetGlass.current) c.copy(alpha = 0.5f) else c
+
 private fun u(v: Float, unit: Float): TextUnit = (v * unit).sp
 private fun d(v: Float, unit: Float): Dp = (v * unit).dp
 
@@ -116,7 +123,8 @@ private fun WeatherWidget(size: WidgetSize, w: WeatherNow?, allowed: Boolean, un
     val bg = if (day) Brush.verticalGradient(listOf(Color(0xFF2E7BE6), Color(0xFF63A9F2)))
     else Brush.verticalGradient(listOf(Color(0xFF0B1630), Color(0xFF2A3B63)))
     val white = TextStyle(fontFamily = Inter, color = Color.White)
-    Box(Modifier.fillMaxSize().background(bg).padding(d(15f, unit))) {
+    val glass = LocalWidgetGlass.current
+    Box(Modifier.fillMaxSize().graphicsLayer { if (glass) alpha = 0.78f }.background(bg).padding(d(15f, unit))) {
         if (w == null) {
             Column {
                 BasicText("Weather", style = white.copy(fontSize = u(15f, unit), fontWeight = FontWeight.SemiBold))
@@ -238,7 +246,7 @@ private fun CalendarWidget(size: WidgetSize, unit: Float) {
     // weekday and today's circle stay.
     val dark = LocalPalette.current.dark
     val ink = if (dark) Color.White else Color(0xFF111114)
-    Row(Modifier.fillMaxSize().background(if (dark) Color(0xFF111114) else Color.White).padding(d(15f, unit))) {
+    Row(Modifier.fillMaxSize().background(tileBg(if (dark) Color(0xFF111114) else Color.White)).padding(d(15f, unit))) {
         Column(Modifier.then(if (size == WidgetSize.SMALL) Modifier.fillMaxWidth() else Modifier.weight(0.42f)).fillMaxHeight()) {
             BasicText(weekday, style = TextStyle(fontFamily = Inter, color = red, fontSize = u(12.5f, unit), fontWeight = FontWeight.SemiBold), maxLines = 1)
             BasicText(dayNum, style = TextStyle(fontFamily = Inter, color = ink, fontSize = u(52f, unit), fontWeight = FontWeight.Light, letterSpacing = (-1.5f * unit).sp))
@@ -297,7 +305,7 @@ private fun ClockWidget(size: WidgetSize, unit: Float) {
     if (size == WidgetSize.MEDIUM) {
         val date = Date(now)
         val time = android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(date)
-        Row(Modifier.fillMaxSize().background(Color(0xFF111114)).padding(d(14f, unit)), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxSize().background(tileBg(Color(0xFF111114))).padding(d(14f, unit)), verticalAlignment = Alignment.CenterVertically) {
             ClockFace(now, Modifier.fillMaxHeight().width(d(120f, unit)))
             Spacer(Modifier.width(d(14f, unit)))
             Column {
@@ -309,7 +317,7 @@ private fun ClockWidget(size: WidgetSize, unit: Float) {
             }
         }
     } else {
-        Box(Modifier.fillMaxSize().background(Color(0xFF111114)).padding(d(10f, unit))) {
+        Box(Modifier.fillMaxSize().background(tileBg(Color(0xFF111114))).padding(d(10f, unit))) {
             ClockFace(now, Modifier.fillMaxSize())
         }
     }
@@ -377,7 +385,7 @@ private fun BatteryWidget(size: WidgetSize, unit: Float) {
     if (size != WidgetSize.SMALL) {
         // Wide, as on iOS: this device's ring first, then empty rings for other devices.
         Row(
-            Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(horizontal = d(14f, unit), vertical = d(18f, unit)),
+            Modifier.fillMaxSize().background(tileBg(Color(0xFF1C1C1E))).padding(horizontal = d(14f, unit), vertical = d(18f, unit)),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top,
         ) {
             for (i in 0 until 4) {
@@ -402,7 +410,7 @@ private fun BatteryWidget(size: WidgetSize, unit: Float) {
         }
         return
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(d(16f, unit)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(tileBg(Color(0xFF1C1C1E))).padding(d(16f, unit)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(d(84f, unit)), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {

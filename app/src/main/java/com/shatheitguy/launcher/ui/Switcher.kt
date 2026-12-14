@@ -215,9 +215,13 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
             recent == null -> Unit
             recent!!.isEmpty() -> BasicText("No recent apps", style = title)
             else -> {
+                // Stopping the app and deleting its picture can block for a second or more (most of
+                // all for the app just left), so it happens off the main thread: the card goes at once.
                 fun close(pkg: String) {
                     Snapshots.dismiss(context, pkg)
-                    if (pkg != RecentApps.HOME_SETTINGS) runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
+                    if (pkg != RecentApps.HOME_SETTINGS) Thread {
+                        runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
+                    }.start()
                 }
                 SwitcherCarousel(
                     vm, ui, host, recent!!, slideIn,

@@ -302,13 +302,21 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         val scope = rememberCoroutineScope()
         // Closed some other way (Back, Home): it slides away.
         LaunchedEffect(ui.todayOpen) { if (!ui.todayOpen && today.value > 0f) today.animateTo(scope, 0f) }
-        val blur = if (today.value > 0f) maxOf(blurIn, 28.dp * today.value) else blurIn
+        // The blur steps in six levels rather than changing every frame: each new radius
+        // re-blurs the whole Home Screen, which made the swipe lag.
+        val todayStep = kotlin.math.ceil(today.value * 6f) / 6f
+        // Android blurs the wallpaper too, as for Recent apps, from the first moment of the swipe.
+        val peek = today.value > 0f
+        LaunchedEffect(peek) { ui.todayPeek = peek }
+        val blur = if (today.value > 0f) maxOf(blurIn, 28.dp * todayStep) else blurIn
         val screenW = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
         val todayPull = remember(pagerState) {
             object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                 fun canPull() = pagerState.currentPage == 0 && ui.drag == null && !ui.jiggle
                 override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
-                    if (today.value <= 0f || !canPull()) return Offset.Zero
+                    // Only the finger moves it: the pager settling after the finger lifts must not
+                    // (that stopped the opening spring part way).
+                    if (today.value <= 0f || !canPull() || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return Offset.Zero
                     val next = (today.value + available.x / screenW).coerceIn(0f, 1f)
                     val used = (next - today.value) * screenW
                     today.drag(next)

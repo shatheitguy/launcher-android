@@ -98,7 +98,8 @@ object Snapshots {
         dismissed[pkg] = now
         order.remove(pkg)
         shots.remove(pkg)
-        runCatching { file(context, pkg).delete() }
+        val f = file(context, pkg)
+        Thread { runCatching { f.delete() } }.start()
         prefs(context).edit().putLong("closed:$pkg", now).apply()
     }
 }

@@ -168,6 +168,8 @@ class UiState(val vm: LauncherViewModel) {
     var todayOpen by mutableStateOf(false)
     /** The Today View is being edited (touch and hold): widgets jiggle, with minus and plus. */
     var todayEditing by mutableStateOf(false)
+    /** The Today View is on screen at all, even part way through a swipe. */
+    var todayPeek by mutableStateOf(false)
 
     val anyOverlay: Boolean
         get() = openFolderId != null || libraryGroup != null || searchOpen || switcherOpen || menu != null ||
@@ -319,7 +321,7 @@ class UiState(val vm: LauncherViewModel) {
             s.pendingSince = now
         } else {
             val wait = when (desired) {
-                is DropTarget.Merge -> 380L
+                is DropTarget.Merge -> 240L
                 is DropTarget.Insert -> if (desired.at is Location.Folder) 120L else 220L
                 null -> 150L
             }
@@ -415,8 +417,14 @@ class UiState(val vm: LauncherViewModel) {
             if (item is AppItem && hit.item !is WidgetItem) {
                 val cx = g.gridLeft + (hit.col + 0.5f) * g.cellW
                 val cy = g.gridTop + hit.row * g.cellH + g.iconCenterInCell
-                val r = g.iconPx * 0.36f
-                if ((probe - Offset(cx, cy)).getDistance() < r) return DropTarget.Merge(hit.item.id)
+                val d = (probe - Offset(cx, cy)).getDistance()
+                // Over most of the icon makes a folder; once it's lit up, it stays lit until
+                // the icon is clearly pulled away, so a wobbly finger doesn't lose it.
+                val already = (s.target as? DropTarget.Merge)?.targetId == hit.item.id ||
+                    (s.pending as? DropTarget.Merge)?.targetId == hit.item.id
+                if (d < g.iconPx * (if (already) 0.75f else 0.5f)) return DropTarget.Merge(hit.item.id)
+                // Closing in on an icon (to make a folder): don't push it out of the way.
+                if (d < g.iconPx * 0.62f) return s.target
             }
         }
         // Near a cell's edge, keep the spot already chosen instead of flicking between two cells.
@@ -443,13 +451,15 @@ class UiState(val vm: LauncherViewModel) {
         if (other.id == item.id) return null
         val cx = start + (idx + 0.5f) * g.dockSlotW
         val cy = g.dockRect.center.y
-        return if ((p - Offset(cx, cy)).getDistance() < g.iconPx * 0.36f) DropTarget.Merge(other.id) else null
+        return if ((p - Offset(cx, cy)).getDistance() < g.iconPx * 0.5f) DropTarget.Merge(other.id) else null
     }
 
     fun drop() {
         val s = drag ?: return
         // A target still waiting out its delay counts if the finger has rested on it at all.
-        val target = s.pending?.takeIf { it !is DropTarget.Merge } ?: s.target
+        // A folder about to be made counts once the icon has rested over it briefly.
+        val now = SystemClock.uptimeMillis()
+        val target = s.pending?.takeIf { it !is DropTarget.Merge || now - s.pendingSince >= 120L } ?: s.target
         landing = Landing(s.item, s.ghostTopLeft, s.ghostSize, s.ghostBitmap, merge = target is DropTarget.Merge)
         drag = null
         when (target) {

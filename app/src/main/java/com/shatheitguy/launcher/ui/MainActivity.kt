@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         }
 
         lifecycleScope.launch {
-            snapshotFlow { (ui.blurHome || ui.onLibrary) && !ui.homeCovered }.collect { setWindowBlur(it) }
+            snapshotFlow { (ui.blurHome || ui.onLibrary || ui.todayPeek) && !ui.homeCovered }.collect { setWindowBlur(it) }
         }
         // Settings opened, or closed with Done while on screen: it was just in use.
         lifecycleScope.launch {
