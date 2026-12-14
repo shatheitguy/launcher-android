@@ -234,22 +234,26 @@ private fun CalendarWidget(size: WidgetSize, unit: Float) {
     val month = SimpleDateFormat("MMMM", Locale.getDefault()).format(date)
     val dayNum = SimpleDateFormat("d", Locale.getDefault()).format(date)
     val red = Color(0xFFFF3B30)
-    Row(Modifier.fillMaxSize().background(Color.White).padding(d(15f, unit))) {
+    // Dark mode: a dark card like the Clock widget (iOS's Calendar widget does the same); the red
+    // weekday and today's circle stay.
+    val dark = LocalPalette.current.dark
+    val ink = if (dark) Color.White else Color(0xFF111114)
+    Row(Modifier.fillMaxSize().background(if (dark) Color(0xFF111114) else Color.White).padding(d(15f, unit))) {
         Column(Modifier.then(if (size == WidgetSize.SMALL) Modifier.fillMaxWidth() else Modifier.weight(0.42f)).fillMaxHeight()) {
             BasicText(weekday, style = TextStyle(fontFamily = Inter, color = red, fontSize = u(12.5f, unit), fontWeight = FontWeight.SemiBold), maxLines = 1)
-            BasicText(dayNum, style = TextStyle(fontFamily = Inter, color = Color(0xFF111114), fontSize = u(52f, unit), fontWeight = FontWeight.Light, letterSpacing = (-1.5f * unit).sp))
+            BasicText(dayNum, style = TextStyle(fontFamily = Inter, color = ink, fontSize = u(52f, unit), fontWeight = FontWeight.Light, letterSpacing = (-1.5f * unit).sp))
             Spacer(Modifier.weight(1f))
             BasicText(month, style = TextStyle(fontFamily = Inter, color = Color(0xFF8E8E93), fontSize = u(13f, unit), fontWeight = FontWeight.Medium), maxLines = 1)
         }
         if (size != WidgetSize.SMALL) {
             Spacer(Modifier.width(d(10f, unit)))
-            MonthGrid(now, unit, Modifier.weight(0.58f).fillMaxHeight())
+            MonthGrid(now, unit, ink, Modifier.weight(0.58f).fillMaxHeight())
         }
     }
 }
 
 @Composable
-private fun MonthGrid(now: Long, unit: Float, modifier: Modifier) {
+private fun MonthGrid(now: Long, unit: Float, ink: Color, modifier: Modifier) {
     val cal = Calendar.getInstance().apply { timeInMillis = now }
     val today = cal.get(Calendar.DAY_OF_MONTH)
     val first = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
@@ -273,7 +277,7 @@ private fun MonthGrid(now: Long, unit: Float, modifier: Modifier) {
                         if (n > 0) BasicText(
                             "$n",
                             style = TextStyle(fontFamily = Inter, 
-                                color = if (n == today) Color.White else Color(0xFF111114),
+                                color = if (n == today) Color.White else ink,
                                 fontSize = u(9.5f, unit), fontWeight = if (n == today) FontWeight.Bold else FontWeight.Medium,
                             ),
                         )

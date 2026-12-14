@@ -179,11 +179,23 @@ class IconFactory(private val context: Context) {
             if (saturation(px[j]) < 0.18f && luma(px[j]) < 150f) darkInk++
             else if (saturation(px[j]) > 0.3f) colourInk++
         }
-        val flippedLogo = luma(base) > 200f && darkInk > 0 && colourInk < darkInk / 4
+        // A large solid dark object on a white tile (Lenovo Camera's lens: black ring, navy glass)
+        // is a picture, not a flat logo: only the tile goes dark; it is never flipped light or
+        // brightened, so the icon keeps its original look.
+        var darkArea = 0
+        var dx0 = w; var dy0 = h; var dx1 = -1; var dy1 = -1
+        if (luma(base) > 200f) for (j in px.indices) if (!seen[j] && Color.alpha(px[j]) > 200 && luma(px[j]) < 110f) {
+            darkArea++
+            val x = j % w; val y = j / w
+            if (x < dx0) dx0 = x; if (x > dx1) dx1 = x; if (y < dy0) dy0 = y; if (y > dy1) dy1 = y
+        }
+        val darkBox = if (dx1 < 0) 1 else (dx1 - dx0 + 1) * (dy1 - dy0 + 1)
+        val darkObject = darkArea > w * h * 0.15f && darkArea > darkBox * 0.6f
+        val flippedLogo = luma(base) > 200f && darkInk > 0 && colourInk < darkInk / 4 && !darkObject
         // A coloured logo on a white tile keeps its white shapes, but thin white streaks cut into
         // its letters (etisalat's) are the tile showing through: those go dark. Round shapes (the
         // inside of nol's letters, Brave's face) stay as designed.
-        val streaksOnly = !whiteObject && !tintLogo && !flippedLogo && luma(base) > 200f
+        val streaksOnly = !whiteObject && !tintLogo && !flippedLogo && !darkObject && luma(base) > 200f
         if (!whiteObject && (tintLogo || flippedLogo || streaksOnly)) for (start in px.indices) {
             if (seen[start] || Color.alpha(px[start]) < 200 || dist(px[start], base) >= 40) continue
             var n = 0
@@ -219,6 +231,37 @@ class IconFactory(private val context: Context) {
             if (!seen[j] && Color.alpha(px[j]) > 200 && saturation(px[j]) < 0.18f) inkL = minOf(inkL, luma(px[j]))
         }
         val baseL = luma(base)
+        // How far (in pixels, up to 4) each pixel is from the old backing: the rim where a logo's
+        // anti-aliased edge still carries backing colour.
+        val rim = IntArray(w * h) { 99 }
+        run {
+            val q = IntArray(w * h)
+            var head = 0
+            var tail = 0
+            for (j in px.indices) if (seen[j]) { rim[j] = 0; q[tail++] = j }
+            while (head < tail) {
+                val j = q[head++]
+                val d = rim[j]
+                if (d >= 4) continue
+                val x = j % w
+                fun go(k: Int) { if (rim[k] > d + 1) { rim[k] = d + 1; q[tail++] = k } }
+                if (x > 0) go(j - 1)
+                if (x < w - 1) go(j + 1)
+                if (j >= w) go(j - w)
+                if (j + w < px.size) go(j + w)
+            }
+        }
+        // A light (white or grey) logo on a coloured tile (MikroTik's): each pixel is part logo,
+        // part backing, and its share of logo is how much lighter than the backing it is. Only
+        // that share takes the brand colour, so edges leave no white specks, and the backing's
+        // own darker shading (MikroTik's shadow beams) goes dark with the rest of the backing.
+        var lighter = 0; var lighterNeutral = 0; var darker = 0; var logoL = baseL
+        if (tintLogo) for (j in px.indices) if (!seen[j] && Color.alpha(px[j]) > 200) {
+            val l = luma(px[j])
+            if (l > baseL + 60f) { lighter++; if (saturation(px[j]) < 0.25f) lighterNeutral++; logoL = maxOf(logoL, l) }
+            else if (l < baseL - 40f && !(saturation(px[j]) > 0.3f && hueGap(px[j], base) < 25f)) darker++
+        }
+        val lightLogo = tintLogo && lighter > 0 && lighterNeutral >= lighter * 0.7f && darker < lighter / 4
         for (j in px.indices) {
             val a = px[j] ushr 24
             if (a < 8) continue
@@ -230,7 +273,10 @@ class IconFactory(private val context: Context) {
             val x = j % w
             val near = (x > 0 && seen[j - 1]) || (x < w - 1 && seen[j + 1]) || (j >= w && seen[j - w]) || (j + w < px.size && seen[j + w])
             val bg = blend(BuiltinIcons.DARK_TOP, BuiltinIcons.DARK_BOTTOM, y.toFloat() / h)
-            if (tintLogo) {
+            if (lightLogo) {
+                val share = ((luma(px[j]) - baseL) / (logoL - baseL).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                px[j] = (blend(bg, brand, share) and 0x00FFFFFF) or (a shl 24)
+            } else if (tintLogo) {
                 // How white the pixel is decides how much brand colour it takes; anti-aliased
                 // edges (part backing colour) blend toward the dark tile.
                 // White, grey or black parts of the logo all take the brand colour (iOS keeps
@@ -245,6 +291,26 @@ class IconFactory(private val context: Context) {
                 var c = blend(px[j], brand, neutral)
                 c = blend(c, bg, fromBase)
                 px[j] = (c and 0x00FFFFFF) or (a shl 24)
+            } else if (darkObject) {
+                // The object keeps its own colours. Pixels at the rim of anything on the old white
+                // tile (the ring's soft edge, the red dot's edge) are part their own colour, part
+                // white tile: the white part is taken out and replaced by the dark tile, so no grey
+                // dots or pink fringe are left. Highlights inside (the lens's glints) are further
+                // in and stay as they are.
+                if (rim[j] <= 4) {
+                    val p = px[j]
+                    val white = minOf(
+                        Color.red(p) / Color.red(base).coerceAtLeast(1).toFloat(),
+                        Color.green(p) / Color.green(base).coerceAtLeast(1).toFloat(),
+                        Color.blue(p) / Color.blue(base).coerceAtLeast(1).toFloat(),
+                    ).coerceIn(0f, 1f)
+                    val own = 1f - white
+                    val c = if (own < 0.03f) bg else {
+                        fun ch(v: Int, bv: Int) = ((v - white * bv) / own).toInt().coerceIn(0, 255)
+                        blend(bg, Color.rgb(ch(Color.red(p), Color.red(base)), ch(Color.green(p), Color.green(base)), ch(Color.blue(p), Color.blue(base))), own)
+                    }
+                    px[j] = (c and 0x00FFFFFF) or (a shl 24)
+                }
             } else if (saturation(px[j]) < 0.18f && luma(base) > 200f && (luma(px[j]) < 150f || near && inkL < 150f)) {
                 // A black or grey logo on what was a white tile would vanish on the dark one:
                 // flip it light, as iOS does.

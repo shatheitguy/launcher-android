@@ -92,7 +92,9 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
     LaunchedEffect(ui.librarySearch) {
         if (ui.librarySearch) runCatching { focus.requestFocus() } else { query = ""; focusManager.clearFocus() }
     }
-    val hPad = if (m.isTablet) m.screenW * 0.08f else 20.dp
+    // Tablets: as on iPad, a block of folders centred on the screen (four a row in landscape,
+    // three larger ones in portrait).
+    val hPad = if (m.isTablet) (m.screenW - tabletCard(m) * tabletCols(m) - tabletGap(m) * (tabletCols(m) - 1)) / 2 else 20.dp
 
     // Darker than the Home Screen, so the wallpaper's own text and pictures stay in the background
     // (they're also blurred where Android allows it).
@@ -120,52 +122,79 @@ fun AppLibraryPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
                     )
                 )
         )
-        Column(Modifier.fillMaxSize().padding(top = m.topInset + 10.dp + editShift)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = hPad), verticalAlignment = Alignment.CenterVertically) {
-                SearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "App Library",
-                    active = ui.librarySearch,
-                    onActivate = { ui.librarySearch = true },
-                    onSubmit = {
-                        rankApps(vm, query).firstOrNull()?.let { host.launch(it, null) }
-                    },
-                    focus = focus,
-                    modifier = Modifier.weight(1f),
-                    centeredPlaceholder = !ui.librarySearch,
-                )
-                if (ui.librarySearch) {
-                    BasicText(
-                        "Cancel",
-                        style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp),
-                        modifier = Modifier.clickable { ui.librarySearch = false }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+        // The folders scroll up underneath the search field and fade out as they pass under it,
+        // as on iOS: one page, not a bar sitting on top of a separate list.
+        val fieldTop = m.topInset + editShift + if (m.isTablet) 30.dp else 10.dp
+        val fieldH = if (m.isTablet) 40.dp else 44.dp
+        val gridTop = fieldTop + fieldH + if (m.isTablet) 44.dp else 24.dp
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val clear = (fieldTop + fieldH * 0.5f).toPx()
+                    val solid = gridTop.toPx()
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = clear, endY = solid),
+                        size = androidx.compose.ui.geometry.Size(size.width, solid),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                     )
-                }
+                },
+        ) {
+            if (ui.librarySearch) {
+                AlphabeticalList(vm, ui, host, m, query, hPad, gridTop)
+            } else {
+                LibraryGrid(vm, ui, host, m, hPad, gridTop)
             }
-            Spacer(Modifier.height(8.dp))
-            // Folders scrolling up fade out before they reach the search field, as on iOS.
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = 18.dp.toPx()),
-                            size = androidx.compose.ui.geometry.Size(size.width, 18.dp.toPx()),
-                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                if (ui.librarySearch) {
-                    AlphabeticalList(vm, ui, host, m, query, hPad)
-                } else {
-                    LibraryGrid(vm, ui, host, m, hPad)
-                }
+        }
+        // On tablets the field is centred and kept to a comfortable width, as on iPad; on phones it
+        // runs across the page, as on iPhone.
+        Row(
+            Modifier.fillMaxWidth().padding(top = fieldTop).padding(horizontal = hPad),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "App Library",
+                active = ui.librarySearch,
+                onActivate = { ui.librarySearch = true },
+                onSubmit = {
+                    rankApps(vm, query).firstOrNull()?.let { host.launch(it, null) }
+                },
+                focus = focus,
+                // A pill: on tablets a short one about two folders wide, as on iPad; on phones it
+                // runs across the page, as on iPhone.
+                modifier = if (m.isTablet) Modifier.width(tabletCard(m) * 2 + tabletGap(m) * 1.4f) else Modifier.weight(1f),
+                centeredPlaceholder = !ui.librarySearch,
+                pill = true,
+                height = fieldH,
+            )
+            if (ui.librarySearch) {
+                BasicText(
+                    "Cancel",
+                    style = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 17.sp),
+                    modifier = Modifier.clickable { ui.librarySearch = false }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                )
             }
         }
     }
 }
+
+/** Folders a row in a tablet's App Library: four in landscape, three in portrait. */
+private fun tabletCols(m: Metrics): Int = if (m.spec.isLandscape) 4 else 3
+
+/**
+ * A folder's size in a tablet's App Library, as on iPad: compact in landscape (about 136 dp on an
+ * 800 dp tall screen); larger in portrait, so the page fills like a portrait page (about 176 dp
+ * on an 800 dp wide one).
+ */
+private fun tabletCard(m: Metrics): Dp =
+    if (m.spec.isLandscape) (m.screenH.value * 0.17f).coerceIn(110f, 150f).dp
+    else (m.screenW.value * 0.22f).coerceIn(140f, 190f).dp
+
+private fun tabletGap(m: Metrics): Dp = tabletCard(m) * 0.24f
 
 private fun rankApps(vm: LauncherViewModel, query: String): List<AppInfo> =
     SearchRanker.rank(vm.apps, query, { it.label }, { vm.usageOf(it.key) })
@@ -181,15 +210,18 @@ fun SearchField(
     focus: FocusRequester,
     modifier: Modifier = Modifier,
     centeredPlaceholder: Boolean = false,
+    pill: Boolean = false,
+    height: Dp = 40.dp,
 ) {
     val p = palette()
     Box(
         modifier
-            .height(40.dp)
+            .height(height)
             // A darker frosted backing first, so busy wallpapers don't show through the text.
             // iOS's search field: a soft grey pill that belongs to the page, not a separate dark block.
-            .background(Color(0xFF2C2C30).copy(alpha = 0.72f), RoundedCornerShape(12.dp))
-            .background(Color(0xFF767680).copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+            // The same frosted glass as the folders below it, so the field and the folders read as
+            // one surface.
+            .glass(if (pill) RoundedCornerShape(50) else RoundedCornerShape(12.dp), p.glass, p.glassBorder)
             .clickable(remember { MutableInteractionSource() }, null) { onActivate() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
@@ -223,19 +255,15 @@ fun SearchField(
 }
 
 @Composable
-private fun LibraryGrid(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, hPad: Dp) {
-    val cols = when {
-        !m.isTablet -> 2
-        m.spec.isLandscape -> 4
-        else -> 3
-    }
-    val gap = if (m.isTablet) 28.dp else 20.dp
-    val card = (m.screenW - hPad * 2 - gap * (cols - 1)) / cols
+private fun LibraryGrid(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, hPad: Dp, top: Dp) {
+    val cols = if (m.isTablet) tabletCols(m) else 2
+    val gap = if (m.isTablet) tabletGap(m) else 20.dp
+    val card = if (m.isTablet) tabletCard(m) else (m.screenW - hPad * 2 - gap * (cols - 1)) / cols
     LazyVerticalGrid(
         columns = GridCells.Fixed(cols),
-        contentPadding = PaddingValues(start = hPad, end = hPad, bottom = m.bottomInset + 24.dp),
+        contentPadding = PaddingValues(start = hPad, end = hPad, top = top, bottom = m.bottomInset + 24.dp),
         horizontalArrangement = Arrangement.spacedBy(gap),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (m.isTablet) 24.dp else 14.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(vm.libraryGroups, key = { it.title }) { group ->
@@ -319,7 +347,7 @@ fun LibraryIcon(vm: LauncherViewModel, ui: UiState, host: LauncherHost, key: App
 }
 
 @Composable
-private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, query: String, hPad: Dp) {
+private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, query: String, hPad: Dp, top: Dp) {
     val apps = if (query.isBlank()) vm.apps else rankApps(vm, query)
     val sections = remember(apps, query) {
         if (query.isNotBlank()) listOf(' ' to apps)
@@ -335,7 +363,7 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(start = hPad, end = hPad + 18.dp, bottom = m.bottomInset + 24.dp),
+            contentPadding = PaddingValues(start = hPad, end = hPad + 18.dp, top = top, bottom = m.bottomInset + 24.dp),
             modifier = Modifier.fillMaxSize().imePadding(),
         ) {
             sections.forEach { (letter, list) ->
@@ -347,8 +375,11 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
                     )
                 }
                 items(list, key = { it.key }) { app ->
+                    // The whole row opens the app, as on iOS, not only its icon.
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth()
+                            .clickable(remember { MutableInteractionSource() }, null) { host.launch(app, null) }
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         LibraryIcon(vm, ui, host, app.key, 40.dp)
@@ -373,7 +404,7 @@ private fun AlphabeticalList(vm: LauncherViewModel, ui: UiState, host: LauncherH
             Column(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp, bottom = m.bottomInset)
+                    .padding(end = 4.dp, top = top, bottom = m.bottomInset)
                     .onSizeChanged { height = it.height.coerceAtLeast(1) }
                     .pointerInput(letters) {
                         detectTapGestures { jump(it.y) }

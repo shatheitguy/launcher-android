@@ -273,6 +273,7 @@ private fun HomeScreenPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
     val lock by vm.prefs.lockLayout.collectAsState()
     val addNew by vm.prefs.addNewToHome.collectAsState()
     val swipe by vm.prefs.swipeDown.collectAsState()
+    val rotate by vm.prefs.autoRotate.collectAsState()
     Page("Home Screen", m, onBack = { ui.settingsPage = SettingsPage.MAIN }) {
         item {
             Group(header = "Layout", footer = "When the layout is locked, touching and holding won't start editing or moving icons.") {
@@ -281,6 +282,11 @@ private fun HomeScreenPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
                 Toggle("Show Search Button", search) { vm.prefs.setShowSearch(it) }
                 Divider(16.dp)
                 Toggle("Lock Home Screen Layout", lock, last = true) { vm.prefs.setLockLayout(it) }
+            }
+        }
+        item {
+            Group(header = "Rotation", footer = "The Home Screen turns with your device. Apps keep following Android's own Auto-rotate setting.") {
+                Toggle("Auto-Rotate Home Screen", rotate, last = true) { vm.prefs.setAutoRotate(it) }
             }
         }
         item {

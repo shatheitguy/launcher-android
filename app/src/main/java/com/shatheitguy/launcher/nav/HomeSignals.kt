@@ -9,6 +9,14 @@ object HomeSignals {
 
     fun switcherDrawn() { onSwitcherDrawn?.invoke() }
 
+    /**
+     * Recent apps taken over from a swipe: the blurred picture of Home the swipe's card showed
+     * behind it. Home's own blur can't reach the wallpaper (Android draws it, sharp, under Home's
+     * window), so Recent apps lays this picture behind its cards instead: nothing changes at the
+     * hand-over, and the wallpaper stays blurred as on iOS. Taken (and cleared) by Recent apps.
+     */
+    @Volatile var switcherBackdrop: android.graphics.Bitmap? = null
+
     /** Home is about to open an app: anything the gestures still show must go first. Main thread. */
     @Volatile var onLeavingHome: (() -> Unit)? = null
 

@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -81,15 +83,38 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
         // Handed over already settled (scale 0.6): no zoom at all, the cards are simply there.
         val startT = ((1f - ui.switcherFromScale) / 0.4f).coerceIn(0f, 1f)
         // Two frames in, Recent apps is on screen: the swipe's card can step aside.
+        // Home's window may still be on its way in (drawn, but not yet shown): wait until it has
+        // the focus, which it gets once it is really in front, then two frames more.
+        val view = androidx.compose.ui.platform.LocalView.current
+        // Taken over from a swipe: the same blurred Home (wallpaper included) the swipe's card
+        // showed, under Home's 22% dimming; Recent apps' own 38% goes on top as always.
+        val backdrop = remember {
+            com.shatheitguy.launcher.nav.HomeSignals.switcherBackdrop?.takeIf { handedOver }?.asImageBitmap()
+                .also { com.shatheitguy.launcher.nav.HomeSignals.switcherBackdrop = null }
+        }
+        val backdropDrawn = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
         LaunchedEffect(Unit) {
+            var n = 0
+            while ((!view.hasWindowFocus() || (backdrop != null && !backdropDrawn.get())) && n++ < 40) androidx.compose.runtime.withFrameNanos { }
             androidx.compose.runtime.withFrameNanos { }
             androidx.compose.runtime.withFrameNanos { }
+            // Android's blur of the wallpaper behind Home's window comes in a moment after Home is
+            // shown: the card stays over it until then (it looks the same as the front card).
+            kotlinx.coroutines.delay(200)
             com.shatheitguy.launcher.nav.HomeSignals.switcherDrawn()
         }
         val zoom = remember { androidx.compose.animation.core.Animatable(if (fromApp != null) startT else 1f) }
         LaunchedEffect(Unit) {
             if (fromApp != null) zoom.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f))
             ui.switcherFrom = null
+        }
+        if (backdrop != null) {
+            androidx.compose.foundation.Image(
+                backdrop, null,
+                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize().drawWithContent { drawContent(); backdropDrawn.set(true) },
+            )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (fromApp == null) 1f else (zoom.value * 1.6f - 0.3f).coerceIn(0f, 1f) }) {
             SwitcherContent(vm, ui, host, m, slideIn = fromApp == null && !handedOver)

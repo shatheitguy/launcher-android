@@ -137,6 +137,14 @@ class Prefs(context: Context) {
     val lockLayout: StateFlow<Boolean> = _lockLayout
     fun setLockLayout(v: Boolean) = put("lock_layout", v, _lockLayout)
 
+    /**
+     * Home turns with the device, whatever Android's own Auto-rotate is set to; apps keep following
+     * Android's setting. Off: Home stays upright. On by default on tablets (600 dp and wider), off on phones.
+     */
+    private val _autoRotate = flag("auto_rotate", context.resources.configuration.smallestScreenWidthDp >= 600)
+    val autoRotate: StateFlow<Boolean> = _autoRotate
+    fun setAutoRotate(v: Boolean) = put("auto_rotate", v, _autoRotate)
+
     /** Looks for a newer version on GitHub when Home starts (at most once a day). */
     private val _autoUpdate = flag("auto_update", true)
     val autoUpdate: StateFlow<Boolean> = _autoUpdate

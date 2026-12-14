@@ -183,6 +183,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
     val bottomInset = maxOf(
         with(density) { WindowInsets.navigationBars.getBottom(this).toDp() },
         com.shatheitguy.launcher.nav.NavBar.heightDp.dp,
+        com.shatheitguy.launcher.nav.NavBar.handleDp.dp,
     )
 
     val locked by vm.prefs.lockLayout.collectAsState()
@@ -240,11 +241,15 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         }
         // Home settled with nothing on top: the gestures keep a picture of it, so an app swiped up
         // shrinks over the very screen it returns to (as on iOS), not over black.
-        LaunchedEffect(pagerState) {
+        // After the device turns, a fresh picture in the new orientation.
+        LaunchedEffect(pagerState, m.spec.isLandscape) {
             snapshotFlow {
                 listOf(pagerState.isScrollInProgress, ui.anyOverlay, ui.jiggle, ui.launching, ui.resumeCount, pagerState.currentPage)
             }.collectLatest { s ->
                 if (s[0] == true || s[1] == true || s[2] == true || s[3] == true) return@collectLatest
+                // Not on the App Library: closing an app opened from there comes back to the first
+                // page, so a picture of the Library would be the wrong screen.
+                if (pagerState.currentPage >= homePages) return@collectLatest
                 kotlinx.coroutines.delay(700)
                 com.shatheitguy.launcher.nav.HomeSignals.homeIdle()
             }
@@ -280,9 +285,14 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
 
         // Starting a drag from the touch-and-hold menu drops the blur at once: fading a
         // full-screen blur out under a moving icon looks washed out and costs frames.
-        val blurSpec = if (ui.drag != null) snap<androidx.compose.ui.unit.Dp>() else tween(260)
+        val atOnce = ui.drag != null || (ui.blurAtOnce && ui.blurHome)
+        val blurSpec = if (atOnce) snap<androidx.compose.ui.unit.Dp>() else tween(260)
         val blur by animateDpAsState(if (ui.blurHome) 28.dp else 0.dp, blurSpec, label = "blur")
-        val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, if (ui.drag != null) snap() else tween(260), label = "dim")
+        val dim by animateFloatAsState(if (ui.blurHome) 0.22f else 0f, if (atOnce) snap() else tween(260), label = "dim")
+        // Once the blur is in, leaving Recent apps fades it out as usual.
+        LaunchedEffect(ui.blurAtOnce, ui.blurHome) {
+            if (ui.blurAtOnce && ui.blurHome) { androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }; ui.blurAtOnce = false }
+        }
 
         Box(
             Modifier

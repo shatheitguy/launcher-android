@@ -366,16 +366,14 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
         }
         is WidgetItem -> {
             if (!ui.locked) system += MenuRow("Edit Home Screen", Icons.Filled.Edit) { close(); ui.jiggle = true }
-            val grid = vm.spec?.grid
-            WidgetSize.entries.filter { grid == null || (it.cols <= grid.cols && it.rows <= grid.rows) }.forEach { size ->
-                val label = size.name.lowercase().replaceFirstChar { it.uppercase() }
-                system += MenuRow(label, if (item.size == size) Icons.Filled.Check else null, checked = item.size == size) {
-                    close(); vm.resizeWidget(item.widgetId, size)
-                }
-            }
             system += MenuRow("Remove Widget", Icons.Filled.Close, destructive = true) { close(); vm.removeFromHome(item.id) }
         }
     }
+    // A widget's sizes: a row of little shapes across the top, as on iOS, the current one lit.
+    val sizes = (item as? WidgetItem)?.let { w ->
+        val grid = vm.spec?.grid
+        WidgetSize.entries.filter { grid == null || (it.cols <= grid.cols && it.rows <= grid.rows) }
+    }.orEmpty()
 
     val b = menu.bounds
     val margin = with(density) { 12.dp.toPx() }
@@ -399,21 +397,30 @@ private fun MenuContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, 
         }
         Layout(
             content = {
+                // As on iOS: one rounded frosted card, icons before the words, no lines between
+                // rows; shortcuts and Home's own actions apart, with a thin gap between.
                 Column(
                     Modifier
-                        .width(254.dp)
-                        .background(p.menu, RoundedCornerShape(14.dp))
-                        .clickable(noRipple, null) {},
+                        .width(260.dp)
+                        .glass(RoundedCornerShape(26.dp), p.menu, p.glassBorder)
+                        .clickable(noRipple, null) {}
+                        .padding(vertical = 6.dp),
                 ) {
-                    actions.forEachIndexed { i, row ->
-                        MenuRowView(row)
-                        if (i < actions.lastIndex) Box(Modifier.fillMaxWidth().height(0.5.dp).background(p.separator))
+                    if (sizes.isNotEmpty()) {
+                        val w = item as WidgetItem
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            sizes.forEach { size ->
+                                SizeButton(size, selected = w.size == size) { close(); vm.resizeWidget(w.widgetId, size) }
+                            }
+                        }
+                        if (actions.isNotEmpty() || system.isNotEmpty()) MenuGap()
                     }
-                    if (actions.isNotEmpty() && system.isNotEmpty()) Box(Modifier.fillMaxWidth().height(8.dp).background(p.separator.copy(alpha = 0.12f)))
-                    system.forEachIndexed { i, row ->
-                        MenuRowView(row)
-                        if (i < system.lastIndex) Box(Modifier.fillMaxWidth().height(0.5.dp).background(p.separator))
-                    }
+                    actions.forEach { MenuRowView(it) }
+                    if (actions.isNotEmpty() && system.isNotEmpty()) MenuGap()
+                    system.forEach { MenuRowView(it) }
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -440,21 +447,64 @@ private fun MenuRowView(row: MenuRow) {
         Modifier
             .fillMaxWidth()
             .clickable(onClick = row.action)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            when {
+                row.bitmap != null -> Image(row.bitmap, null, Modifier.size(24.dp))
+                row.icon != null -> Icon(row.icon, null, tint = color, modifier = Modifier.size(21.dp))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
         BasicText(
             row.title,
-            style = TextStyle(fontFamily = Inter, color = color, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+            style = TextStyle(fontFamily = Inter, color = color, fontSize = 17.sp, letterSpacing = (-0.2).sp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(10.dp))
-        when {
-            row.bitmap != null -> Image(row.bitmap, null, Modifier.size(22.dp))
-            row.icon != null -> Icon(row.icon, null, tint = color, modifier = Modifier.size(19.dp))
-            else -> Spacer(Modifier.size(19.dp))
+    }
+}
+
+/** The thin gap between a menu's groups. */
+@Composable
+private fun MenuGap() = Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(palette().separator.copy(alpha = 0.35f)))
+
+/** One of a widget's sizes, drawn as its shape (a square, a wide bar, a big square); the current one lit. */
+@Composable
+private fun SizeButton(size: WidgetSize, selected: Boolean, onClick: () -> Unit) {
+    val p = palette()
+    Box(
+        Modifier
+            .size(52.dp, 44.dp)
+            .background(if (selected) p.menuText.copy(alpha = 0.12f) else Color.Transparent, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(30.dp, 26.dp)) {
+            // Each size's shape at a fixed glyph size: square, wide, big square.
+            val (gw, gh) = when (size) {
+                WidgetSize.SMALL -> 15.dp to 15.dp
+                WidgetSize.MEDIUM -> 28.dp to 15.dp
+                WidgetSize.LARGE -> 24.dp to 24.dp
+            }
+            val w = gw.toPx()
+            val h = gh.toPx()
+            val tl = androidx.compose.ui.geometry.Offset((this.size.width - w) / 2f, (this.size.height - h) / 2f)
+            drawRoundRect(
+                p.menuText, tl, androidx.compose.ui.geometry.Size(w, h),
+                androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx()),
+            )
+            // A line of "content", as iOS's glyphs have.
+            val inset = 4.dp.toPx()
+            drawLine(
+                p.menuText,
+                androidx.compose.ui.geometry.Offset(tl.x + inset, tl.y + inset + 1.dp.toPx()),
+                androidx.compose.ui.geometry.Offset(tl.x + w - inset, tl.y + inset + 1.dp.toPx()),
+                strokeWidth = 1.5.dp.toPx(),
+            )
         }
     }
 }

@@ -129,6 +129,11 @@ class UiState(val vm: LauncherViewModel) {
     var librarySearch by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
     var switcherOpen by mutableStateOf(false)
+    /**
+     * Recent apps taken over from a swipe: the swipe's card already showed Home blurred and
+     * dimmed, so the real blur is there at once rather than fading in from a sharp Home (a flash).
+     */
+    var blurAtOnce by mutableStateOf(false)
     /** Bumped every time Home comes back to the front, so screens can re-check permissions. */
     var resumeCount by mutableIntStateOf(0)
     var menu by mutableStateOf<MenuState?>(null)

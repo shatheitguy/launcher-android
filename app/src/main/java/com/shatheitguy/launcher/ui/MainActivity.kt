@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.switcherOpen = true }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.blurAtOnce = true; ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
         savedInstanceState?.let { b ->
             val id = b.getInt("pw_id", -1)
@@ -105,6 +105,13 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
         lifecycleScope.launch {
             snapshotFlow { ui.blurHome || ui.onLibrary }.collect { setWindowBlur(it) }
+        }
+        // Home's own Auto-Rotate: turns with the sensor even when Android's rotation is locked.
+        lifecycleScope.launch {
+            vm.prefs.autoRotate.collect { on ->
+                requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_NOSENSOR
+            }
         }
         // Whether the wallpaper really gets blurred: without it the App Library needs a darker backing.
         if (Build.VERSION.SDK_INT >= 31) runCatching {
@@ -170,6 +177,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
             ui.home(alreadyOnHome = false)
             ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM)
             ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f)
+            ui.blurAtOnce = true
             ui.switcherOpen = true
             return
         }
