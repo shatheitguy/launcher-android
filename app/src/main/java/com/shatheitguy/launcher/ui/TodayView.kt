@@ -245,6 +245,9 @@ private fun TodayAddSheet(have: List<String>, onPick: (TodayWidget) -> Unit, onC
     }
 }
 
+/** Screen Time's last figures, kept while Home runs. */
+private var lastUsage: Usage? = null
+
 private class Usage(val total: Long, val hours: LongArray, val apps: List<Pair<String, Long>>)
 
 /** Today's time in apps, from Android's usage data (the same access Recent apps uses). */
@@ -301,11 +304,14 @@ private fun duration(ms: Long): String {
 @Composable
 private fun ScreenTimeWidget(vm: LauncherViewModel, ui: UiState, modifier: Modifier) {
     val context = LocalContext.current
-    val usage by produceState<Usage?>(null, ui.todayOpen, ui.resumeCount) {
+    // Starts from the last figures, so opening the page shows them at once instead of the
+    // "Turn on Usage access" text for a moment (that flickered the widget on every swipe).
+    val usage by produceState(lastUsage, ui.resumeCount) {
         while (true) {
-            value = withContext(Dispatchers.IO) {
+            val u = withContext(Dispatchers.IO) {
                 runCatching { usageToday(context, setOf(context.packageName, "com.android.systemui")) }.getOrNull()
             }
+            if (u != null || lastUsage == null) { value = u; lastUsage = u }
             delay(60_000)
         }
     }

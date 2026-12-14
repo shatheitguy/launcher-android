@@ -361,8 +361,18 @@ private fun ClockFace(now: Long, modifier: Modifier) {
 @Composable
 private fun BatteryWidget(size: WidgetSize, unit: Float) {
     val context = LocalContext.current
-    var level by remember { mutableIntStateOf(-1) }
-    var charging by remember { mutableStateOf(false) }
+    // Read before the first frame (Android keeps the last battery report), so the rings don't
+    // draw empty and then fill in each time the widget appears.
+    val now = remember { runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull() }
+    var level by remember {
+        mutableIntStateOf(now?.let { i ->
+            val l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1); val sc = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (l >= 0 && sc > 0) l * 100 / sc else -1
+        } ?: -1)
+    }
+    var charging by remember {
+        mutableStateOf(now?.getIntExtra(BatteryManager.EXTRA_STATUS, -1).let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL })
+    }
     DisposableEffect(context) {
         fun read(i: Intent?) {
             i ?: return

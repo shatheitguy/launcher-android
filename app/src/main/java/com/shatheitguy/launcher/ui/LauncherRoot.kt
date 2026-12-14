@@ -328,7 +328,10 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             todayOn -> maxOf(blurIn, 28.dp * (kotlin.math.ceil(today.value * 6f) / 6f))
             else -> blurIn
         }
-        val homeFade = if (todayBackdrop != null) 1f - today.value else 1f
+        // The blur is in by 40% of the swipe: the glass widgets mustn't slide in over sharp
+        // icons (they showed through and looked like flicker).
+        val backdropIn = (today.value * 2.5f).coerceAtMost(1f)
+        val homeFade = if (todayBackdrop != null) 1f - backdropIn else 1f
         val screenW = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
         val todayPull = remember(pagerState) {
             object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -455,7 +458,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             todayBackdrop?.let { img ->
                 androidx.compose.foundation.Image(
                     img, null,
-                    Modifier.fillMaxSize().graphicsLayer { alpha = today.value },
+                    Modifier.fillMaxSize().graphicsLayer { alpha = (today.value * 2.5f).coerceAtMost(1f) },
                     contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
                     filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 )
