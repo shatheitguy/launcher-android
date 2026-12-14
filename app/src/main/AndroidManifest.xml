@@ -21,9 +21,6 @@
     <!-- Recent apps for the App Switcher; granted by the person under Settings > Usage access. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Optional: System Icon Shape in Settings changes Android's own icon shape (as the phone's
-         Personalize did). Android only allows it once granted over USB (see Settings). -->
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".LauncherApp"

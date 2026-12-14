@@ -257,25 +257,6 @@ private fun IconsPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
                 }
             }
         }
-        // Android's own icon shape (notifications, quick settings, Settings), as the phone's
-        // Personalize screen set it before Home replaced the phone's launcher.
-        item {
-            val shapes = remember { com.shatheitguy.launcher.data.SystemTheme.shapes(context) }
-            val allowed = remember(ui.resumeCount) { com.shatheitguy.launcher.data.SystemTheme.canChange(context) }
-            var shape by remember(ui.resumeCount) { mutableStateOf(com.shatheitguy.launcher.data.SystemTheme.currentShape(context)) }
-            Group(
-                header = "System Icon Shape",
-                footer = if (allowed) "The shape of Android's own icons, in notifications, Quick Settings and Settings."
-                else "The shape of Android's own icons, in notifications, Quick Settings and Settings. Android lets Home change it only after a one-time step over USB: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS",
-            ) {
-                shapes.forEachIndexed { i, (pkg, label) ->
-                    if (i > 0) Divider(16.dp)
-                    CheckRow(label, shape == pkg, last = i == shapes.lastIndex) {
-                        if (allowed && com.shatheitguy.launcher.data.SystemTheme.setShape(context, pkg)) shape = pkg
-                    }
-                }
-            }
-        }
         // Apps always keep their own icons (darkened with the rest in dark mode); an installed
         // icon pack can still replace them.
         if (packs.isNotEmpty()) item {

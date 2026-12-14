@@ -170,6 +170,35 @@ class LauncherViewModel(app: Application, private val saved: SavedStateHandle) :
 
     fun flush() = store.flush()
 
+    /**
+     * Setting up a phone from a computer (adb): Home's own folder on the phone,
+     * Android/data/<package>/files. An empty file named export_layout makes Home write its layout
+     * (layout_current.json) and its apps (apps.txt: name, then key) there. A layout_import.json
+     * there replaces the Home Screen, once; the layout it replaced is kept as layout_backup.json.
+     */
+    fun layoutTransfer(dir: java.io.File?) {
+        dir ?: return
+        val current = layout ?: return
+        val export = java.io.File(dir, "export_layout")
+        if (export.exists()) {
+            runCatching {
+                java.io.File(dir, "layout_current.json").writeText(com.shatheitguy.launcher.core.LayoutJson.encode(current))
+                java.io.File(dir, "apps.txt").writeText(apps.joinToString("\n") { "${it.label}\t${it.key}" })
+            }
+            export.delete()
+        }
+        val file = java.io.File(dir, "layout_import.json")
+        if (!file.exists()) return
+        val next = runCatching { com.shatheitguy.launcher.core.LayoutJson.decode(file.readText()) }.getOrNull()
+        file.delete()
+        next ?: return
+        runCatching { java.io.File(dir, "layout_backup.json").writeText(com.shatheitguy.launcher.core.LayoutJson.encode(current)) }
+        edit { l, sp ->
+            com.shatheitguy.launcher.core.LayoutOps.normalize(next.copy(known = l.known + next.known + next.placedApps()), sp.grid, sp.dockCapacity)
+        }
+        flush()
+    }
+
     fun move(item: HomeItem, to: Location) = edit { l, s -> LayoutOps.move(l, item, to, s.grid, s.dockCapacity) }
 
     fun merge(item: HomeItem, targetId: String) = edit { l, s ->

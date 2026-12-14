@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
+        vm.layoutTransfer(getExternalFilesDir(null))
         lifecycleScope.launch { vm.weather.refresh() }
         defaultHomeState = Actions.isDefaultHome(this)
         vm.repo.refreshDatedIcons()
