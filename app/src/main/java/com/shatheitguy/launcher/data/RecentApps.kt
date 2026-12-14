@@ -22,6 +22,28 @@ object RecentApps {
     const val HOME_SETTINGS = "com.shatheitguy.launcher:settings"
     @Volatile var homeSettingsAt = 0L
 
+    /**
+     * Apps in the clone profile ("Dual apps"): Android gives Home the usage history of its own
+     * profile only, so a clone app never showed. Home's gesture service sees every app that comes
+     * to the front ([sawFront]); one that came up with no matching entry in this profile's history
+     * was the clone. Its card is listed as the package name plus [CLONE].
+     */
+    const val CLONE = "#clone"
+    private val seen = ArrayDeque<Pair<String, Long>>()
+    fun sawFront(pkg: String) = synchronized(seen) {
+        seen.addLast(pkg to System.currentTimeMillis())
+        while (seen.size > 300) seen.removeFirst()
+    }
+
+    /** The card's key: the package name, with [CLONE] for an app of another profile. */
+    fun keyOf(pkg: String, otherProfile: Boolean) = if (otherProfile) pkg + CLONE else pkg
+
+    private fun clonePackages(context: Context): Set<String> = runCatching {
+        val la = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        la.profiles.filter { it != Process.myUserHandle() }
+            .flatMap { u -> la.getActivityList(null, u).map { it.componentName.packageName } }.toSet()
+    }.getOrDefault(emptySet())
+
     fun hasAccess(context: Context): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
         @Suppress("DEPRECATION")
@@ -54,7 +76,19 @@ object RecentApps {
             if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt) out += e.packageName to e.timeStamp
         }
         if (homeSettingsAt > Snapshots.clearedAt) out += HOME_SETTINGS to homeSettingsAt
-        return RecentOrder.of(out, homePackages(context) + context.packageName, max, Snapshots.dismissed)
+        val clones = clonePackages(context)
+        if (clones.isNotEmpty()) {
+            val mine = out.groupBy({ it.first }, { it.second })
+            val front = synchronized(seen) { seen.toList() }
+            for ((pkg, t) in front) {
+                if (pkg !in clones || t <= Snapshots.clearedAt) continue
+                // This profile's history has it coming up at the same moment: it was the main app.
+                if (mine[pkg]?.any { kotlin.math.abs(it - t) < 2500L } == true) continue
+                out += (pkg + CLONE) to t
+            }
+        }
+        val exclude = homePackages(context) + context.packageName
+        return RecentOrder.of(out, exclude + exclude.map { it + CLONE }, max, Snapshots.dismissed)
     }
 
     private fun homePackages(context: Context): Set<String> {

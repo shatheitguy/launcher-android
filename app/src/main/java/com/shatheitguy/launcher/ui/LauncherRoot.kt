@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.drawWithCache
@@ -302,17 +303,36 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         val scope = rememberCoroutineScope()
         // Closed some other way (Back, Home): it slides away.
         LaunchedEffect(ui.todayOpen) { if (!ui.todayOpen && today.value > 0f) today.animateTo(scope, 0f) }
-        // The blur steps in six levels rather than changing every frame: each new radius
-        // re-blurs the whole Home Screen, which made the swipe lag.
-        val todayStep = kotlin.math.ceil(today.value * 6f) / 6f
         // Android blurs the wallpaper too, as for Recent apps, from the first moment of the swipe.
         val peek = today.value > 0f
         LaunchedEffect(peek) { ui.todayPeek = peek }
-        val blur = if (today.value > 0f) maxOf(blurIn, 28.dp * todayStep) else blurIn
+        // Behind the Today View: the gesture service's blurred picture of this page, wallpaper
+        // and all, fading in with the swipe while Home itself fades out. Blurring Home live each
+        // frame was slow and couldn't reach the wallpaper (Android draws it behind Home).
+        val todayBackdrop by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, peek) {
+            if (!peek) { value = null; return@produceState }
+            fun picture() = runCatching { com.shatheitguy.launcher.nav.HomeSignals.homeBlurNow?.invoke() }.getOrNull()
+            var b = picture()
+            if (b == null && com.shatheitguy.launcher.nav.HomeSignals.homeBlurNow != null) {
+                // None ready (the page just changed): ask for one now, while the Today View has
+                // barely begun to show, and use it as soon as it comes.
+                com.shatheitguy.launcher.nav.HomeSignals.onHomeIdle?.invoke()
+                var n = 0
+                while (b == null && n++ < 90) { androidx.compose.runtime.withFrameNanos { }; b = picture() }
+            }
+            value = b?.asImageBitmap()
+        }
+        val todayOn = ui.todayOpen || today.value > 0f
+        val blur = when {
+            todayOn && todayBackdrop != null -> 0.dp
+            todayOn -> maxOf(blurIn, 28.dp * (kotlin.math.ceil(today.value * 6f) / 6f))
+            else -> blurIn
+        }
+        val homeFade = if (todayBackdrop != null) 1f - today.value else 1f
         val screenW = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
         val todayPull = remember(pagerState) {
             object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-                fun canPull() = pagerState.currentPage == 0 && ui.drag == null && !ui.jiggle
+                fun canPull() = today.held && pagerState.currentPage == 0 && ui.drag == null && !ui.jiggle
                 override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
                     // Only the finger moves it: the pager settling after the finger lifts must not
                     // (that stopped the opening spring part way).
@@ -368,7 +388,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                     .graphicsLayer {
                         val s = zoom.value * launchPush
                         scaleX = s; scaleY = s
-                        alpha = if (ui.homeCovered) 0f else (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f)
+                        alpha = if (ui.homeCovered) 0f else (1f - (zoom.value - 1f) * 3.2f).coerceIn(0f, 1f) * homeFade
                     }
                     .then(if (blur > 0.5.dp && Build.VERSION.SDK_INT >= 31) Modifier.blur(blur) else Modifier)
                     .nestedScroll(todayPull)
@@ -377,6 +397,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            today.held = true
                             val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
                             vt.addPosition(down.uptimeMillis, down.position)
                             while (true) {
@@ -384,6 +405,7 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
                                 ev.changes.firstOrNull()?.let { vt.addPosition(it.uptimeMillis, it.position) }
                                 if (ev.changes.none { it.pressed }) break
                             }
+                            today.held = false
                             if (today.value > 0f && !ui.todayOpen) {
                                 val v = vt.calculateVelocity().x
                                 settleToday(scope, today, ui, v > 300f || (v > -300f && today.value > 0.18f))
@@ -430,6 +452,14 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
             if (ui.jiggle && !dragging && (!ui.anyOverlay || ui.editMenu)) EditBar(ui, m)
             DefaultHomeBanner(host, m, visible = !ui.jiggle && !ui.anyOverlay && host.showDefaultHomeHint && pagerState.currentPage < homePages)
 
+            todayBackdrop?.let { img ->
+                androidx.compose.foundation.Image(
+                    img, null,
+                    Modifier.fillMaxSize().graphicsLayer { alpha = today.value },
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                )
+            }
             TodayView(vm, ui, today, scope)
             FolderOverlay(vm, ui, host, m, jiggleTime)
             LibraryGroupOverlay(vm, ui, host, m)

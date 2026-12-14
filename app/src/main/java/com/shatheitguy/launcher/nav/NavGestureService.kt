@@ -51,6 +51,7 @@ class NavGestureService : AccessibilityService() {
         // Opening an app from Home: a closing card must not linger over it.
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
         HomeSignals.onHomeIdle = { captureHome() }
+        HomeSignals.homeBlurNow = { homeBlurFor(screenSideways()) }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
         applyNavMode()
@@ -223,6 +224,7 @@ class NavGestureService : AccessibilityService() {
         if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        if (pkg != packageName && pkg != "android") com.shatheitguy.launcher.data.RecentApps.sawFront(pkg)
         // Settings > Personalize opens Motorola's own Personalize screen, which needs Motorola's
         // launcher (gone on this phone) and crashes: Home's own Settings opens instead.
         // It usually fails before its screen even shows, so Android's "Personalize keeps stopping"
@@ -651,6 +653,7 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        HomeSignals.homeBlurNow = null
         main.removeCallbacks(watchdog)
         main.removeCallbacks(sideGiveUp)
         main.removeCallbacks(switcherGiveUp)

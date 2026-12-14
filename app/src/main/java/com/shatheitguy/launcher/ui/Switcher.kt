@@ -175,7 +175,14 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
         val settings = withContext(Dispatchers.IO) { vm.repo.selfApp() }?.let {
             it.copy(label = "Settings", component = android.content.ComponentName(RecentApps.HOME_SETTINGS, "settings"))
         }
-        recent = pkgs.mapNotNull { if (it == RecentApps.HOME_SETTINGS) settings else byPkg[it]?.firstOrNull() }
+        val others = vm.apps.filter { it.isWorkProfile }.groupBy { it.pkg }
+        recent = pkgs.mapNotNull {
+            when {
+                it == RecentApps.HOME_SETTINGS -> settings
+                it.endsWith(RecentApps.CLONE) -> others[it.removeSuffix(RecentApps.CLONE)]?.firstOrNull()
+                else -> byPkg[it]?.firstOrNull()
+            }
+        }
     }
     val p = palette()
     val title = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -219,7 +226,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                 // all for the app just left), so it happens off the main thread: the card goes at once.
                 fun close(pkg: String) {
                     Snapshots.dismiss(context, pkg)
-                    if (pkg != RecentApps.HOME_SETTINGS) Thread {
+                    if (pkg != RecentApps.HOME_SETTINGS && !pkg.endsWith(RecentApps.CLONE)) Thread {
                         runCatching { context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg) }
                     }.start()
                 }
@@ -227,7 +234,7 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                     vm, ui, host, recent!!, slideIn,
                     onClose = { pkg ->
                         close(pkg)
-                        recent = recent!!.filter { it.pkg != pkg }
+                        recent = recent!!.filter { it.recentKey != pkg }
                         // Closing the last card goes straight back to the Home Screen.
                         if (recent!!.isEmpty()) ui.switcherOpen = false
                     },
@@ -325,7 +332,7 @@ private fun SwitcherCarousel(
                                 // The far end of the stack fades out instead of popping.
                                 alpha = (1f - (dd - 3.5f).coerceAtLeast(0f) / 1.5f).coerceIn(0f, 1f)
                             },
-                    ) { onClose(app.pkg) }
+                    ) { onClose(app.recentKey) }
                 }
             }
         }
@@ -344,7 +351,8 @@ private fun SwitcherCard(
     var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val hPx = with(density) { h.toPx() }
-    val shot = Snapshots.shots[app.pkg]
+    // A clone app's picture is saved under its package name, shared with the main app.
+    val shot = Snapshots.shots[app.recentKey] ?: Snapshots.shots[app.pkg]
     val shape = RoundedCornerShape(30.dp)
     // Where the card is on screen, so the app opens by growing out of it.
     var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -450,3 +458,6 @@ private fun SwitcherCard(
         }
     }
 }
+
+/** The app's key in Recent apps: clone apps have their own card. */
+private val AppInfo.recentKey: String get() = RecentApps.keyOf(pkg, isWorkProfile)

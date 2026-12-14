@@ -17,6 +17,13 @@ object HomeSignals {
      */
     @Volatile var switcherBackdrop: android.graphics.Bitmap? = null
 
+    /**
+     * The gesture service's blurred picture of the Home page in front (wallpaper included), or
+     * null; set while the service runs. The Today View fades it in: Android draws the wallpaper
+     * behind Home's window, so Home's own blur can't reach it. Main thread.
+     */
+    @Volatile var homeBlurNow: (() -> android.graphics.Bitmap?)? = null
+
     /** Home is about to open an app: anything the gestures still show must go first. Main thread. */
     @Volatile var onLeavingHome: (() -> Unit)? = null
 

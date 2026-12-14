@@ -75,6 +75,9 @@ import java.util.Calendar
 class TodayPos {
     var value by androidx.compose.runtime.mutableFloatStateOf(0f)
     private var job: kotlinx.coroutines.Job? = null
+    /** A finger is on the Home Screen. Only then may the pager's scrolling move the page: its
+     * last bit of movement, reported just after the finger lifts, stopped the spring part way. */
+    var held = false
     fun drag(to: Float) { job?.cancel(); job = null; value = to.coerceIn(0f, 1f) }
     fun animateTo(scope: CoroutineScope, target: Float) {
         job?.cancel()
@@ -188,7 +191,7 @@ fun TodayView(vm: LauncherViewModel, ui: UiState, today: TodayPos, scope: Corout
 @Composable
 private fun TodayPill(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.22f)).clickable(onClick = onClick)
+        Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF3A3A3C).copy(alpha = 0.92f)).clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
