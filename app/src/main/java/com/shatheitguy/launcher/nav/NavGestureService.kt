@@ -160,7 +160,12 @@ class NavGestureService : AccessibilityService() {
         NavBar.heightDp = if (ime) 0 else (lp.height / d).toInt()
     }
 
-    private fun openHomeSettings() {
+    private var homeSettingsAt = 0L
+    private fun openHomeSettings(force: Boolean = false) {
+        // Personalize can report several windows in a row: Home's Settings opens once.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && now - homeSettingsAt < 1500) return
+        homeSettingsAt = now
         runCatching {
             startActivity(Intent(this, com.shatheitguy.launcher.ui.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -192,11 +197,12 @@ class NavGestureService : AccessibilityService() {
         // launcher (gone on this phone) and crashes: Home's own Settings opens instead.
         // It usually fails before its screen even shows, so Android's "Personalize keeps stopping"
         // message is what comes up: that is closed (as "Close app" does) and Home's Settings opens.
-        if (pkg == PERSONALIZE && cls.endsWith("SettingsPreferenceActivity")) { openHomeSettings(); return }
+        // Any of its windows (its screen, or the one it shows as it restarts after crashing).
+        if (pkg == PERSONALIZE) { openHomeSettings(); return }
         if (pkg == "android" && personalizeFailed(event)) {
             performGlobalAction(GLOBAL_ACTION_BACK)
             // After the message has gone, or the same Back would close Settings again.
-            main.postDelayed({ openHomeSettings() }, 450)
+            main.postDelayed({ openHomeSettings(force = true) }, 450)
             return
         }
         // Another app came up while a card was still closing (opened from a notification, say): drop the card.
