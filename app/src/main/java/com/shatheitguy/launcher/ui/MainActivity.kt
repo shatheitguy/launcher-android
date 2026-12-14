@@ -79,6 +79,9 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) { ui.settingsPage = SettingsPage.MAIN; ui.settingsOpen = true }
         if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.blurAtOnce = true; ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
+        // Android restarts Home when its theme changes (a System Icon Shape picked in Settings):
+        // Settings comes back on the page it was on.
+        savedInstanceState?.getString("settings_page")?.let { ui.settingsPage = it; ui.settingsOpen = true }
         savedInstanceState?.let { b ->
             val id = b.getInt("pw_id", -1)
             if (id >= 0) {
@@ -140,6 +143,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (ui.settingsOpen) outState.putString("settings_page", ui.settingsPage)
         pending?.let {
             outState.putInt("pw_id", it.id)
             outState.putString("pw_provider", it.provider)
