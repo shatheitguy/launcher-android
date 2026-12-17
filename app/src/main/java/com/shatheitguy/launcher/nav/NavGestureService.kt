@@ -190,9 +190,10 @@ class NavGestureService : AccessibilityService() {
         val d = resources.displayMetrics.density
         val wm = getSystemService(WindowManager::class.java)
         if (v is StripView) {
-            // Gestures: keep a thin edge strip under the keyboard's keys, so swiping up from the
-            // very bottom still goes Home while you type.
-            lp.height = if (ime) (14 * d).toInt() else if (v.systemLine) maxOf(systemBarPx(), (20 * d).toInt()) else (34 * d).toInt()
+            // Gestures: with no system bar (tablets) the keyboard reaches the edge, so only a thin
+            // strip stays under its keys. Phones keep Android's bar under the keyboard: the strip
+            // stays over all of it (shrunk to 14 dp, swipes starting a little up the bar missed).
+            lp.height = if (v.systemLine) maxOf(systemBarPx(), (20 * d).toInt()) else if (ime) (14 * d).toInt() else (34 * d).toInt()
             v.keyboard = ime
             runCatching { wm.updateViewLayout(v, lp) }
             return
