@@ -49,6 +49,9 @@ class ForceStopper(private val service: AccessibilityService) {
 
     /** Main thread. */
     fun request(pkg: String) {
+        // A call ringing or under way: never, Settings would cover the call screen (and the app
+        // may be the one carrying the call).
+        if (inCall()) { log("skipped $pkg: call in progress"); return }
         if (!runCatching { stoppable(pkg) }.getOrDefault(false) || pkg == current || pkg in queue) return
         queue.addLast(pkg)
         if (phase == Phase.IDLE) begin()
@@ -61,6 +64,13 @@ class ForceStopper(private val service: AccessibilityService) {
         phase = Phase.IDLE
         current = null
     }
+
+    /** A phone or internet call ringing or connected (audio mode; needs no permission). */
+    private fun inCall(): Boolean = runCatching {
+        val mode = service.getSystemService(android.media.AudioManager::class.java).mode
+        mode == android.media.AudioManager.MODE_RINGTONE || mode == android.media.AudioManager.MODE_IN_CALL ||
+            mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+    }.getOrDefault(false)
 
     private fun stoppable(pkg: String): Boolean {
         if (pkg.isBlank() || pkg == service.packageName || pkg in NEVER || pkg.contains('#') || pkg.contains(':')) return false
@@ -82,8 +92,35 @@ class ForceStopper(private val service: AccessibilityService) {
         startedAt = System.currentTimeMillis()
         RecentApps.hideSettingsFrom(startedAt)
         // The card is still flying off: let it go before the picture.
-        main.postDelayed({ takeStill { bmp -> showCover(bmp); next() } }, 380)
+        // A screenshot looks exactly like Recent apps (blur included). Android refuses one taken
+        // too soon after another, so a refusal is retried once; then Home draws the picture
+        // itself (sharp background, but never the dark cover that looked like dimming).
+        main.postDelayed({
+            takeStill { first ->
+                if (first != null) { log("cover: screenshot"); showCover(first); next() }
+                else main.postDelayed({
+                    takeStill { second ->
+                        val pic = second ?: runCatching { HomeSignals.homeStill?.invoke() }.getOrNull()?.let { withBackdrop(it) }
+                        log("cover: retry screenshot=${second != null}, own picture=${second == null && pic != null}")
+                        showCover(pic); next()
+                    }
+                }, 350)
+            }
+        }, 380)
     }
+
+    /** Home's window picture over the blurred Home Screen (the wallpaper isn't in Home's window). */
+    private fun withBackdrop(own: Bitmap): Bitmap = runCatching {
+        val out = Bitmap.createBitmap(own.width, own.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.BLACK)
+        val p = Paint(Paint.FILTER_BITMAP_FLAG)
+        runCatching { HomeSignals.homeBlurNow?.invoke() }.getOrNull()?.takeIf { !it.isRecycled }?.let {
+            c.drawBitmap(it, null, Rect(0, 0, out.width, out.height), p)
+        }
+        c.drawBitmap(own, 0f, 0f, p)
+        out
+    }.getOrDefault(own)
 
     private fun takeStill(then: (Bitmap?) -> Unit) {
         var done = false
@@ -103,7 +140,7 @@ class ForceStopper(private val service: AccessibilityService) {
                     runCatching { hw.close() }
                     go(b)
                 }
-                override fun onFailure(errorCode: Int) = go(null)
+                override fun onFailure(errorCode: Int) { log("screenshot refused: $errorCode"); go(null) }
             })
         }.onFailure { go(null) }
     }

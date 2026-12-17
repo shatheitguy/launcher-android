@@ -227,6 +227,10 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                 fun close(pkg: String) {
                     Snapshots.dismiss(context, pkg)
                     if (pkg != RecentApps.HOME_SETTINGS && !pkg.endsWith(RecentApps.CLONE)) Thread {
+                        // A call ringing or connected: the card just goes; nothing is stopped.
+                        val mode = runCatching { context.getSystemService(android.media.AudioManager::class.java).mode }.getOrDefault(0)
+                        if (mode == android.media.AudioManager.MODE_RINGTONE || mode == android.media.AudioManager.MODE_IN_CALL ||
+                            mode == android.media.AudioManager.MODE_IN_COMMUNICATION) return@Thread
                         val am = context.getSystemService(android.app.ActivityManager::class.java)
                         // A player keeps its process alive while it plays: stop the music first,
                         // give it a moment to wind down its service, then the process can go.
