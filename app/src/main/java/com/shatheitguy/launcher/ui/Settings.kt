@@ -13,6 +13,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -96,6 +99,7 @@ object SettingsPage {
     const val WALLPAPER = "wallpaper"
     const val UPDATE = "update"
     const val ABOUT = "about"
+    const val LOCK = "lock"
 }
 
 private val Green = Color(0xFF34C759)
@@ -137,6 +141,7 @@ fun SettingsScreen(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Me
                     SettingsPage.WALLPAPER -> WallpaperPage(ui, host, m)
                     SettingsPage.UPDATE -> UpdatePage(vm, ui, m)
                     SettingsPage.ABOUT -> AboutPage(ui, m)
+                    SettingsPage.LOCK -> LockScreenPage(vm, ui, m)
                     else -> MainPage(vm, ui, host, m)
                 }
             }
@@ -203,6 +208,9 @@ private fun MainPage(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: 
                 SettingRow(Icons.Filled.Face, Color(0xFFAF52DE), "App Icons") { ui.settingsPage = SettingsPage.ICONS }
                 Divider()
                 SettingRow(Icons.Filled.Home, Color(0xFF007AFF), "Home Screen") { ui.settingsPage = SettingsPage.HOME_SCREEN }
+                Divider()
+                val lockOn by vm.prefs.lockScreen.collectAsState()
+                SettingRow(Icons.Filled.Lock, Color(0xFF5856D6), "Lock Screen", if (lockOn) "On" else "Off") { ui.settingsPage = SettingsPage.LOCK }
                 Divider()
                 SettingRow(Icons.Filled.Notifications, Color(0xFFFF3B30), "Notification Badges", if (host.badgeAccess) "On" else "Off", last = true) {
                     Actions.openBadgeAccess(context)
@@ -717,3 +725,131 @@ private fun secondary() = palette().menuSecondary
 @Composable
 private fun text(size: androidx.compose.ui.unit.TextUnit, weight: FontWeight = FontWeight.Normal, color: Color? = null) =
     TextStyle(fontFamily = Inter, color = color ?: palette().menuText, fontSize = size, fontWeight = weight)
+
+// ---------------------------------------------------------------------------------------------
+// Lock Screen
+
+@Composable
+private fun LockScreenPage(vm: LauncherViewModel, ui: UiState, m: Metrics) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val p = palette()
+    val on by vm.prefs.lockScreen.collectAsState()
+    val look = rememberLockLook(vm.prefs)
+    Page("Lock Screen", m, onBack = { ui.settingsPage = SettingsPage.MAIN }) {
+        item {
+            Group(footer = "Home's lock screen shows over Android's when the screen turns on. Swipe up to unlock with your PIN, pattern or fingerprint: your passcode stays with Android. Touch and hold the clock there to customise it.") {
+                Toggle("Home Lock Screen", on, last = true) { vm.prefs.setLockScreen(it) }
+            }
+        }
+        item {
+            Group(header = "Preview") {
+                Box(
+                    Modifier.fillMaxWidth().height(250.dp).padding(12.dp).clip(RoundedCornerShape(22.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1B2A4A), Color(0xFF3A1D3F), Color(0xFF0E0E14)))),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        BasicText(lockDate(), style = TextStyle(fontFamily = Inter, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.9f)))
+                        LockClock(look, lockTime(context), Modifier.padding(horizontal = 24.dp), clockMaxHeight = 170.dp)
+                    }
+                }
+                Divider(16.dp)
+                SettingRow(null, p.accent, "Show Lock Screen", accent = true, chevron = false, last = true) {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(context, LockScreenActivity::class.java)
+                                .putExtra(LockScreenActivity.EXTRA_PREVIEW, true)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Group(header = "Font & Color") {
+                // The four typefaces, each showing "12" in itself.
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    LockFonts.forEachIndexed { i, f ->
+                        val sel = look.font == i
+                        Column(
+                            Modifier.clip(RoundedCornerShape(14.dp))
+                                .background(if (sel) p.accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .clickable { vm.prefs.setLockFont(i) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            BasicText(
+                                "12",
+                                style = TextStyle(fontFamily = f.family, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = p.menuText),
+                                modifier = Modifier.graphicsLayer { scaleY = f.stretch.coerceAtMost(1.3f) },
+                            )
+                            BasicText(f.name, style = text(12.sp, color = if (sel) p.accent else secondary()))
+                        }
+                    }
+                }
+                LockSlider(look.weight, "Thin", "Heavy") { vm.prefs.setLockWeight(it) }
+                Divider(16.dp)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    LockColors.forEachIndexed { i, c ->
+                        val sel = look.color == i
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape)
+                                .background(if (sel) p.menuText else Color.Transparent).padding(3.dp)
+                                .clip(CircleShape).background(if (p.dark) Color.Black else Color.White).padding(2.dp)
+                                .clip(CircleShape).background(c).clickable { vm.prefs.setLockColor(i) },
+                        )
+                    }
+                }
+                LockSlider(look.tint, "Faint", "Strong") { vm.prefs.setLockTint(it) }
+                Divider(16.dp)
+                // Glass or Solid, as iOS's segmented control.
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp).clip(CircleShape)
+                        .background(if (p.dark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)).padding(3.dp),
+                ) {
+                    listOf(true to "Glass", false to "Solid").forEach { (glass, label) ->
+                        val sel = look.glass == glass
+                        Box(
+                            Modifier.weight(1f).height(36.dp).clip(CircleShape)
+                                .background(if (sel) (if (p.dark) Color(0xFF636366) else Color.White) else Color.Transparent)
+                                .clickable { vm.prefs.setLockGlass(glass) },
+                            contentAlignment = Alignment.Center,
+                        ) { BasicText(label, style = text(15.sp, if (sel) FontWeight.SemiBold else FontWeight.Normal)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A plain iOS-style slider with a word at each end. */
+@Composable
+private fun LockSlider(value: Float, start: String, end: String, onChange: (Float) -> Unit) {
+    val p = palette()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(start, style = text(13.sp, color = secondary()))
+        Spacer(Modifier.width(10.dp))
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).height(30.dp)) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val mw = maxWidth
+            val knob = 28.dp
+            val travel = with(density) { (mw - knob).toPx() }
+            val knobPx = with(density) { knob.toPx() }
+            fun at(x: Float) = ((x - knobPx / 2) / travel).coerceIn(0f, 1f)
+            Box(
+                Modifier.fillMaxSize()
+                    .pointerInput(travel) { detectTapGestures { onChange(at(it.x)) } }
+                    .pointerInput(travel) { detectHorizontalDragGestures { ch, _ -> ch.consume(); onChange(at(ch.position.x)) } },
+            ) {
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = knob / 2).height(4.dp).clip(CircleShape)
+                        .background(if (p.dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)),
+                )
+                Box(Modifier.align(Alignment.CenterStart).offset(x = (mw - knob) * value).size(knob).shadow(3.dp, CircleShape).clip(CircleShape).background(Color.White))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        BasicText(end, style = text(13.sp, color = secondary()))
+    }
+}

@@ -91,6 +91,9 @@ const val ICON_LOOK_AUTO = "auto"
 const val ICON_LOOK_LIGHT = "light"
 const val ICON_LOOK_DARK = "dark"
 const val ICONS_SYSTEM = "system"
+/** Shared-preferences file and key of the lock screen switch (read by the gestures service too). */
+const val PREFS_FILE = "launcher"
+const val LOCK_SCREEN = "lock_screen"
 
 /** Small settings and the launch history used for Suggestions and search order. */
 class Prefs(context: Context) {
@@ -166,6 +169,26 @@ class Prefs(context: Context) {
     /** One slider, like iOS's Liquid Glass setting: 0 is Clear, 1 is Tinted. */
     val glassLevel = MutableStateFlow(sp.getFloat("glass_level", 0.55f))
     fun setGlassLevel(v: Float) { sp.edit().putFloat("glass_level", v).apply(); glassLevel.value = v }
+
+    // ---- Home's lock screen (see LockScreen.kt) ----
+    /** Shown over Android's lock screen whenever the screen turns on. */
+    val lockScreen = MutableStateFlow(sp.getBoolean(LOCK_SCREEN, false))
+    fun setLockScreen(v: Boolean) { sp.edit().putBoolean(LOCK_SCREEN, v).apply(); lockScreen.value = v }
+    /** The clock's typeface, an index into LockFonts. */
+    val lockFont = MutableStateFlow(sp.getInt("lock_font", 0))
+    fun setLockFont(v: Int) { sp.edit().putInt("lock_font", v).apply(); lockFont.value = v }
+    /** Thin (0) to heavy (1). */
+    val lockWeight = MutableStateFlow(sp.getFloat("lock_weight", 0.62f))
+    fun setLockWeight(v: Float) { sp.edit().putFloat("lock_weight", v).apply(); lockWeight.value = v }
+    /** An index into LockColors. */
+    val lockColor = MutableStateFlow(sp.getInt("lock_color", 0))
+    fun setLockColor(v: Int) { sp.edit().putInt("lock_color", v).apply(); lockColor.value = v }
+    /** Glass (see-through, lit edge) or Solid. */
+    val lockGlass = MutableStateFlow(sp.getBoolean("lock_glass", true))
+    fun setLockGlass(v: Boolean) { sp.edit().putBoolean("lock_glass", v).apply(); lockGlass.value = v }
+    /** How strongly the colour shows: faint (0) to strong (1). */
+    val lockTint = MutableStateFlow(sp.getFloat("lock_tint", 0.6f))
+    fun setLockTint(v: Float) { sp.edit().putFloat("lock_tint", v).apply(); lockTint.value = v }
 
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
