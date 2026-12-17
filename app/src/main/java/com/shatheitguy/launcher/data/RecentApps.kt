@@ -36,6 +36,20 @@ object RecentApps {
     }
 
     /** The card's key: the package name, with [CLONE] for an app of another profile. */
+    /**
+     * When Home had Android's Settings up to force-stop a closed card's app (wall clock): Settings
+     * coming up then is not a visit of yours, so it gets no card.
+     */
+    private val hiddenSettings = ArrayList<LongArray>()
+    fun hideSettingsFrom(t: Long) = synchronized(hiddenSettings) {
+        hiddenSettings += longArrayOf(t, Long.MAX_VALUE)
+        while (hiddenSettings.size > 30) hiddenSettings.removeAt(0)
+    }
+    fun hideSettingsUntil(t: Long) = synchronized(hiddenSettings) {
+        hiddenSettings.lastOrNull()?.let { if (it[1] == Long.MAX_VALUE) it[1] = t }
+    }
+    private fun settingsHidden(t: Long) = synchronized(hiddenSettings) { hiddenSettings.any { t >= it[0] && t <= it[1] } }
+
     fun keyOf(pkg: String, otherProfile: Boolean) = if (otherProfile) pkg + CLONE else pkg
 
     private fun clonePackages(context: Context): Set<String> = runCatching {
@@ -73,7 +87,8 @@ object RecentApps {
         val resumed = if (Build.VERSION.SDK_INT >= 29) UsageEvents.Event.ACTIVITY_RESUMED else UsageEvents.Event.MOVE_TO_FOREGROUND
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt) out += e.packageName to e.timeStamp
+            if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt &&
+                !(e.packageName == "com.android.settings" && settingsHidden(e.timeStamp))) out += e.packageName to e.timeStamp
         }
         if (homeSettingsAt > Snapshots.clearedAt) out += HOME_SETTINGS to homeSettingsAt
         val clones = clonePackages(context)

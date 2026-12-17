@@ -1,0 +1,245 @@
+package com.shatheitguy.launcher.nav
+
+import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.app.ActivityOptions
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Display
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import com.shatheitguy.launcher.R
+import com.shatheitguy.launcher.data.RecentApps
+import com.shatheitguy.launcher.ui.MainActivity
+
+/**
+ * Closing an app's card in Recent apps force-stops it, as the owner asked: only Android's own
+ * launcher may close an app's task, and asking Android to stop an app leaves anything with a
+ * service running. So the gestures service opens the app's App Info in Android's Settings, presses
+ * Force stop and OK there, and brings Recent apps back, all under a still picture of Recent apps.
+ *
+ * Never stopped: Home itself, Android's own pieces, keyboards, and apps with an accessibility
+ * service or notification access turned on (stopping those switches them off until reopened).
+ * A force-stopped app gets no notifications or alarms until it is opened again.
+ */
+class ForceStopper(private val service: AccessibilityService) {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val queue = ArrayDeque<String>()
+    private var current: String? = null
+    private var phase = Phase.IDLE
+    private var phaseAt = 0L
+    private var startedAt = 0L
+    private var cover: View? = null
+
+    private enum class Phase { IDLE, PICTURE, OPENING, CONFIRM, LEAVING }
+
+    /** Settings is up for a force stop: its windows are not an app coming to the front. */
+    val busy: Boolean get() = phase != Phase.IDLE
+
+    /** Main thread. */
+    fun request(pkg: String) {
+        if (!runCatching { stoppable(pkg) }.getOrDefault(false) || pkg == current || pkg in queue) return
+        queue.addLast(pkg)
+        if (phase == Phase.IDLE) begin()
+    }
+
+    fun shutdown() {
+        main.removeCallbacksAndMessages(null)
+        queue.clear()
+        removeCover()
+        phase = Phase.IDLE
+        current = null
+    }
+
+    private fun stoppable(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == service.packageName || pkg in NEVER || pkg.contains('#') || pkg.contains(':')) return false
+        val cr = service.contentResolver
+        // Each read on its own: Android refuses some settings to apps (a refusal must not crash Home).
+        fun pkgs(key: String) = runCatching { Settings.Secure.getString(cr, key) ?: "" }.getOrDefault("").split(':')
+            .mapNotNull { ComponentName.unflattenFromString(it)?.packageName }
+        val keyboards = runCatching {
+            service.getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList.map { it.packageName }
+        }.getOrDefault(emptyList())
+        val keep = pkgs("enabled_accessibility_services") + pkgs("enabled_notification_listeners") +
+            pkgs("default_input_method") + keyboards
+        return pkg !in keep
+    }
+
+    /** Takes a still of Recent apps for the cover, then starts on the first app. */
+    private fun begin() {
+        phase = Phase.PICTURE
+        startedAt = System.currentTimeMillis()
+        RecentApps.hideSettingsFrom(startedAt)
+        // The card is still flying off: let it go before the picture.
+        main.postDelayed({ takeStill { bmp -> showCover(bmp); next() } }, 380)
+    }
+
+    private fun takeStill(then: (Bitmap?) -> Unit) {
+        var done = false
+        val go = { b: Bitmap? -> if (!done) { done = true; then(b) } }
+        main.postDelayed({ go(null) }, 400)
+        if (Build.VERSION.SDK_INT < 30) { go(null); return }
+        screenshotApi30(go)
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private fun screenshotApi30(go: (Bitmap?) -> Unit) {
+        runCatching {
+            service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    val hw = result.hardwareBuffer
+                    val b = runCatching { Bitmap.wrapHardwareBuffer(hw, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                    runCatching { hw.close() }
+                    go(b)
+                }
+                override fun onFailure(errorCode: Int) = go(null)
+            })
+        }.onFailure { go(null) }
+    }
+
+    private fun next() {
+        val pkg = queue.removeFirstOrNull()
+        if (pkg == null) { leave(); return }
+        current = pkg
+        val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
+        val ok = runCatching { service.startActivity(info, ActivityOptions.makeCustomAnimation(service, R.anim.stay, R.anim.stay).toBundle()) }.isSuccess
+        if (!ok) { next(); return }
+        setPhase(Phase.OPENING)
+        main.postDelayed(poll, POLL_MS)
+    }
+
+    private fun setPhase(p: Phase) { phase = p; phaseAt = SystemClock.uptimeMillis() }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            val waited = SystemClock.uptimeMillis() - phaseAt
+            when (phase) {
+                Phase.OPENING -> {
+                    val button = settingsNodes().firstNotNullOfOrNull { forceStopButton(it) }
+                    when {
+                        button != null && button.isEnabled -> {
+                            if (click(button)) setPhase(Phase.CONFIRM)
+                        }
+                        // A greyed-out Force stop: the app isn't running. Settings may grey it for
+                        // a moment while it checks, so only believe it after a short while.
+                        button != null && waited > 700 -> { finishApp(); return }
+                        waited > 4000 -> { finishApp(); return }
+                    }
+                }
+                Phase.CONFIRM -> {
+                    val ok = settingsNodes().firstNotNullOfOrNull { root ->
+                        root.findAccessibilityNodeInfosByViewId("android:id/button1").firstOrNull()
+                    }
+                    if (ok != null && click(ok)) { main.postDelayed({ finishApp() }, 200); setPhase(Phase.LEAVING); return }
+                    if (waited > 2500) { finishApp(); return }
+                }
+                else -> return
+            }
+            main.postDelayed(this, POLL_MS)
+        }
+    }
+
+    private fun finishApp() {
+        main.removeCallbacks(poll)
+        current = null
+        next()
+    }
+
+    /** Back to Recent apps as it was: Home's screen, with no request to change anything on it. */
+    private fun leave() {
+        setPhase(Phase.LEAVING)
+        runCatching {
+            service.startActivity(
+                Intent(service, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                ActivityOptions.makeCustomAnimation(service, R.anim.stay, R.anim.stay).toBundle(),
+            )
+        }
+        main.postDelayed({
+            removeCover()
+            RecentApps.hideSettingsUntil(System.currentTimeMillis() + 500)
+            phase = Phase.IDLE
+            // A card closed while this one was under way.
+            if (queue.isNotEmpty()) begin()
+        }, 450)
+    }
+
+    private fun settingsNodes(): List<AccessibilityNodeInfo> = runCatching {
+        service.windows.mapNotNull { it.root }.filter { it.packageName == SETTINGS }
+    }.getOrDefault(emptyList())
+
+    private val forceStopLabel: String by lazy {
+        runCatching {
+            val r = service.packageManager.getResourcesForApplication(SETTINGS)
+            r.getString(r.getIdentifier("force_stop", "string", SETTINGS))
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Force stop"
+    }
+
+    private fun forceStopButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val byText = root.findAccessibilityNodeInfosByText(forceStopLabel)
+            .firstOrNull { it.text?.toString()?.trim().equals(forceStopLabel, ignoreCase = true) }
+        return byText ?: root.findAccessibilityNodeInfosByViewId("$SETTINGS:id/force_stop_button").firstOrNull()
+    }
+
+    /** Clicks the node, or the nearest clickable one holding it. */
+    private fun click(node: AccessibilityNodeInfo): Boolean {
+        var n: AccessibilityNodeInfo? = node
+        while (n != null && !n.isClickable) n = n.parent
+        return (n ?: node).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    @SuppressLint("ViewConstructor")
+    private class Cover(context: android.content.Context, private val bmp: Bitmap?) : View(context) {
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            if (bmp != null && !bmp.isRecycled) canvas.drawBitmap(bmp, null, Rect(0, 0, width, height), paint)
+            else canvas.drawColor(Color.argb(235, 12, 12, 14))
+        }
+        // Touches wait until Recent apps is back: a tap now would land in Settings.
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: android.view.MotionEvent) = true
+    }
+
+    private fun showCover(bmp: Bitmap?) {
+        removeCover()
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            title = "Home closing apps"
+        }
+        val v = Cover(service, bmp)
+        if (runCatching { service.getSystemService(WindowManager::class.java).addView(v, lp) }.isSuccess) cover = v
+    }
+
+    private fun removeCover() {
+        cover?.let { runCatching { service.getSystemService(WindowManager::class.java).removeView(it) } }
+        cover = null
+    }
+
+    companion object {
+        const val SETTINGS = "com.android.settings"
+        private const val POLL_MS = 100L
+        private val NEVER = setOf(SETTINGS, "android", "com.android.systemui", "com.android.phone", "com.google.android.gms")
+    }
+}

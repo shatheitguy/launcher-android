@@ -7,6 +7,9 @@ package com.shatheitguy.launcher.nav
 object HomeSignals {
     @Volatile var onSwitcherDrawn: (() -> Unit)? = null
 
+    /** A card was closed in Recent apps: the gestures force-stop its app. Main thread. */
+    @Volatile var onForceStop: ((String) -> Unit)? = null
+
     fun switcherDrawn() { onSwitcherDrawn?.invoke() }
 
     /**

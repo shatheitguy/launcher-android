@@ -1,6 +1,10 @@
 package com.shatheitguy.launcher.data
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.pm.PackageInstaller
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -23,9 +27,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Software Update, the same way as the Files and Photos apps: Home's releases come from its own
- * GitHub repository; the APK downloads into Home's cache and Android asks you to confirm the
- * install. Nothing is sent but the requests to GitHub.
+ * Software Update: Home's releases come from its own GitHub repository; the APK downloads into
+ * Home's cache and Home installs it itself. On Android 12 and later no confirmation is needed once
+ * Home has installed itself one time; before that (or on older Android) Android asks you to confirm.
+ * Nothing is sent but the requests to GitHub.
  */
 object Updater {
     const val REPO = "shatheitguy/launcher-android"
@@ -138,7 +143,42 @@ object Updater {
         }
     }
 
+    /**
+     * Installs the update through Android's package installer, asking for no confirmation where
+     * Android allows it. Slow (copies the file): call off the main thread. Falls back to
+     * Android's install screen if a session can't be made.
+     */
     fun install(ctx: Context, apk: File) {
+        val viaSession = runCatching { installSession(ctx, apk) }.isSuccess
+        if (!viaSession) android.os.Handler(android.os.Looper.getMainLooper()).post { installWithScreen(ctx, apk) }
+    }
+
+    private fun installSession(ctx: Context, apk: File) {
+        val installer = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(ctx.packageName)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { s ->
+                s.openWrite("base.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    s.fsync(out)
+                }
+                // Mutable: Android fills in the result.
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val done = PendingIntent.getBroadcast(ctx, id, Intent(ctx, UpdateResultReceiver::class.java), flags)
+                s.commit(done.intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
+        }
+    }
+
+    private fun installWithScreen(ctx: Context, apk: File) {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", apk)
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -184,11 +224,17 @@ class UpdateCenter(private val ctx: Context, private val scope: CoroutineScope, 
         }
     }
 
-    /** When Home starts: at most once a day, quietly; offers the update card if there is one. */
+    /**
+     * When Home starts: at most once a day, quietly. A new version downloads and installs by
+     * itself; only if Home isn't allowed to install apps yet does the update card ask.
+     */
     fun autoCheck() {
         if (!prefs.autoUpdate.value) return
         if (System.currentTimeMillis() - prefs.lastUpdateCheck < 20 * 60 * 60 * 1000L) return
-        check { if (hasUpdate) prompt = it }
+        check {
+            if (!hasUpdate) return@check
+            if (Updater.canInstall(ctx)) getUpdate() else prompt = it
+        }
     }
 
     /** Downloads the update and opens Android's installer. */
@@ -200,13 +246,46 @@ class UpdateCenter(private val ctx: Context, private val scope: CoroutineScope, 
             Updater.askInstallPermission(ctx)
             return
         }
-        ready?.let { f -> if (f.exists() && (asset.size <= 0 || f.length() == asset.size)) { Updater.install(ctx, f); return } }
+        ready?.let { f ->
+            if (f.exists() && (asset.size <= 0 || f.length() == asset.size)) { scope.launch(Dispatchers.IO) { Updater.install(ctx, f) }; return }
+        }
         progress = 0f
         scope.launch {
             runCatching { Updater.download(ctx, asset) { progress = it } }
-                .onSuccess { ready = it; progress = 1f; kotlinx.coroutines.delay(350); Updater.install(ctx, it) }
+                .onSuccess { ready = it; progress = 1f; kotlinx.coroutines.delay(350); withContext(Dispatchers.IO) { Updater.install(ctx, it) } }
                 .onFailure { Toast.makeText(ctx, Updater.friendly(it).message ?: "Download failed.", Toast.LENGTH_LONG).show() }
             progress = null
+        }
+    }
+}
+
+/**
+ * The installer's answer. Where Android still wants a confirmation (Home's first install of
+ * itself, or Android before 12) its screen opens; a signing conflict gets a plain explanation.
+ */
+class UpdateResultReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_SUCCESS -> Unit
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                else intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                confirm?.let { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            }
+            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                Toast.makeText(
+                    context,
+                    "This copy of Home was installed from a different build, so Android won't update it. " +
+                        "Uninstall Home once, then install it from the website; later updates install by themselves.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
+            else -> Toast.makeText(
+                context,
+                intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.let { "Update failed: $it" } ?: "Update failed.",
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 }

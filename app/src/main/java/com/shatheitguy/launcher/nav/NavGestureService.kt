@@ -47,7 +47,52 @@ class NavGestureService : AccessibilityService() {
         override fun onChange(selfChange: Boolean) = applyNavMode()
     }
 
+    private val stopper by lazy { ForceStopper(this) }
+
+    // ---- The lock screen ----
+    // Home's strip and bar are drawn over everything, the lock screen included: left as they were,
+    // swiping up and holding there opened Recent apps without unlocking. While the device is
+    // locked they take no touches at all and show nothing; Android's lock screen handles the edge.
+    private val keyguard by lazy { getSystemService(android.app.KeyguardManager::class.java) }
+    private var lockedNow = false
+    private fun deviceLocked() = runCatching { keyguard.isKeyguardLocked }.getOrDefault(false)
+
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            updateForLockScreen()
+            // Android can say the screen is on a moment before the lock screen reports itself.
+            main.postDelayed({ updateForLockScreen() }, 300)
+        }
+    }
+
+    private fun updateForLockScreen() {
+        val locked = deviceLocked()
+        if (locked == lockedNow) return
+        lockedNow = locked
+        val v = strip ?: return
+        val lp = stripLp ?: return
+        if (locked) {
+            clearOverlays()
+            v.visibility = View.INVISIBLE
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
+        } else {
+            v.visibility = View.VISIBLE
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
+            // The keyboard may have come or gone meanwhile.
+            keyboardShown = false
+            updateForKeyboard()
+        }
+    }
+
     override fun onServiceConnected() {
+        HomeSignals.onForceStop = { if (!deviceLocked()) stopper.request(it) }
+        runCatching {
+            registerReceiver(screenReceiver, android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+            })
+        }
         // Opening an app from Home: a closing card must not linger over it.
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
         HomeSignals.onHomeIdle = { captureHome() }
@@ -135,6 +180,7 @@ class NavGestureService : AccessibilityService() {
      * windows' types are looked at.
      */
     private fun updateForKeyboard() {
+        if (lockedNow) return
         val v = strip ?: return
         val lp = stripLp ?: return
         val ime = runCatching { windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
@@ -146,7 +192,7 @@ class NavGestureService : AccessibilityService() {
         if (v is StripView) {
             // Gestures: keep a thin edge strip under the keyboard's keys, so swiping up from the
             // very bottom still goes Home while you type.
-            lp.height = ((if (ime) 14 else 34) * d).toInt()
+            lp.height = if (ime) (14 * d).toInt() else if (v.systemLine) maxOf(systemBarPx(), (20 * d).toInt()) else (34 * d).toInt()
             v.keyboard = ime
             runCatching { wm.updateViewLayout(v, lp) }
             return
@@ -210,7 +256,7 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForKeyboard(); return }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForLockScreen(); updateForKeyboard(); return }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // Settings > Personalize tapped: Home's own Settings opens straight away, before
             // Personalize crashes (Android then closes Settings and shows the previous app).
@@ -218,8 +264,11 @@ class NavGestureService : AccessibilityService() {
             return
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        updateForLockScreen()
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
+        // App Info opened to force-stop a closed card's app: not an app coming to the front.
+        if (stopper.busy && pkg == ForceStopper.SETTINGS) return
         if (lockIgnored != null && pkg != lockIgnored && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) lockIgnored = null
         if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
@@ -667,6 +716,9 @@ class NavGestureService : AccessibilityService() {
         HomeSignals.onLeavingHome = null
         HomeSignals.onHomeIdle = null
         HomeSignals.onHomeDrawn = null
+        HomeSignals.onForceStop = null
+        stopper.shutdown()
+        runCatching { unregisterReceiver(screenReceiver) }
         removeCard()
         removeSide()
         runCatching { contentResolver.unregisterContentObserver(navObserver) }
@@ -685,12 +737,26 @@ class NavGestureService : AccessibilityService() {
         return maxOf((BAR_DP * resources.displayMetrics.density).toInt(), system)
     }
 
+    /**
+     * The height of Android's own navigation bar at the bottom, 0 if there is none. Phones keep
+     * theirs in gesture mode and draw their own line in it; tablets hand it to the system
+     * launcher's taskbar, so with that launcher gone nothing is there.
+     */
+    private fun systemBarPx(): Int = if (Build.VERSION.SDK_INT < 30) 0 else runCatching {
+        getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
+    }.getOrDefault(0)
+
     private fun addStrip(bar: Boolean) {
         if (strip != null) return
         val wm = getSystemService(WindowManager::class.java)
-        // Gestures: about the height of the system's own gesture area, so a thumb starting a little
-        // above the very edge still lands on it. Buttons: the usual navigation bar height.
-        val h = if (bar) barHeightPx() else (34 * resources.displayMetrics.density).toInt()
+        val d = resources.displayMetrics.density
+        // Gestures: where Android has its own gesture bar (phones), exactly over it, so app buttons
+        // just above it still take taps; with none (tablets), about the height of the system's own
+        // gesture area, so a thumb starting a little above the very edge still lands on it.
+        // Buttons: the usual navigation bar height.
+        val system = if (bar) 0 else systemBarPx()
+        val h = if (bar) barHeightPx() else if (system > 0) maxOf(system, (20 * d).toInt()) else (34 * d).toInt()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -705,7 +771,11 @@ class NavGestureService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "Home gestures"
         }
-        val v: View = if (bar) ButtonBarView(this) else StripView(this).also { it.showHandle = frontPackage != packageName }
+        val v: View = if (bar) ButtonBarView(this) else StripView(this).also {
+            // Android draws its own line in its bar: a second one of Home's showed above it.
+            it.systemLine = system > 0
+            it.showHandle = frontPackage != packageName
+        }
         // The window token can go away while the service is being torn down; a failed add must not
         // take the Home Screen (same process) down with it.
         if (runCatching { wm.addView(v, lp) }.isFailure) return
@@ -713,6 +783,9 @@ class NavGestureService : AccessibilityService() {
         stripLp = lp
         stripIsBar = bar
         keyboardShown = false
+        // Added while locked (the service starting at boot): it waits for the unlock.
+        lockedNow = false
+        updateForLockScreen()
         updateForKeyboard()
         NavBar.heightDp = if (bar) (h / resources.displayMetrics.density).toInt() else 0
         // The handle sits 9 dp above the edge and is 5 dp tall: keep the dock a little clear of it.
@@ -741,7 +814,7 @@ class NavGestureService : AccessibilityService() {
      * just above it, so previews show the app alone (as on iOS).
      */
     private fun removeHandle(b: Bitmap) {
-        if (!b.isMutable || (strip as? StripView)?.showHandle != true) return
+        if (!b.isMutable || (strip as? StripView)?.let { it.showHandle && !it.systemLine } != true) return
         val scale = b.height.toFloat() / resources.displayMetrics.heightPixels
         val d = resources.displayMetrics.density * scale
         val top = (b.height - 17 * d).toInt().coerceAtLeast(0)
@@ -1248,6 +1321,8 @@ class NavGestureService : AccessibilityService() {
     private inner class StripView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
         private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
+        /** Android draws its own line under the strip: Home draws none. */
+        var systemLine = false
         var showHandle = false
             set(v) { if (field != v) { field = v; if (v) { main.removeCallbacks(hideLine); shown = 0f }; invalidate() } }
         /** The app under the line is light: the line is drawn dark, as on iOS. */
@@ -1367,9 +1442,10 @@ class NavGestureService : AccessibilityService() {
                 val stillNoMoves = window.isEmpty() && last != null && now - last.first >= 110 && slowing
                 // Like iOS, the app has to be lifted a little way first; a pause right at the edge isn't one.
                 val high = lastUp > 64 * d
-                // A finger "held" on glass still creeps a little (often upward): moving slower than
-                // about 15 dp in a tenth of a second counts as a pause, as on iOS.
-                if (high && (stillNoMoves || (window.size >= 2 && now - window.first().first >= 90 && spread < 18 * d))) {
+                // A finger "held" on glass still creeps a little (often upward): moving less than
+                // about 12 dp in a tenth of a second counts as a pause. (18 dp caught a swipe that
+                // was only easing off before the finger lifted: it opened Recent apps instead of Home.)
+                if (high && (stillNoMoves || (window.size >= 2 && now - window.first().first >= 100 && spread < 12 * d))) {
                     android.util.Log.d("NavGesture", "hold: pause seen at ${lastUp.toInt()}px up")
                     fired = true
                     performHapticFeedback(HAPTIC_FEEDBACK_ENABLED_CONSTANT)
@@ -1379,7 +1455,7 @@ class NavGestureService : AccessibilityService() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (!showHandle || keyboard || shown <= 0f) return
+            if (systemLine || !showHandle || keyboard || shown <= 0f) return
             // iOS's home indicator: a plain rounded line, no outline, dark over light apps and
             // light over dark ones.
             val w = 134 * d
@@ -1393,6 +1469,8 @@ class NavGestureService : AccessibilityService() {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Never a gesture over the lock screen, even if the strip hasn't stepped aside yet.
+                    if (deviceLocked()) { updateForLockScreen(); return false }
                     // A new swipe starts clean: a card still settling or closing from the last one goes.
                     if (card != null) {
                         awaitingSwitcher = false
@@ -1458,7 +1536,8 @@ class NavGestureService : AccessibilityService() {
                     val screenH = rootView.resources.displayMetrics.heightPixels
                     // As on iOS: letting go slowly partway up (no flick, not near the top) is the
                     // same as pausing: Recent apps. A flick, or a swipe most of the way up, goes Home.
-                    val slowLetGo = !fired && up > 64 * d && up > abs(side) && rise < 0.35f && up < screenH * 0.5f
+                    // Only a real stop: a swipe that merely eased off as the finger lifted goes Home.
+                    val slowLetGo = !fired && up > 96 * d && up > abs(side) && rise < 0.15f && up < screenH * 0.5f
                     android.util.Log.d("NavGesture", "let go: up=${(up / d).toInt()}dp rise=${"%.2f".format(rise)}dp/ms fired=$fired slow=$slowLetGo")
                     when {
                         // Recent apps took over from the card: let it draw, then step aside.
@@ -1557,6 +1636,7 @@ class NavGestureService : AccessibilityService() {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (deviceLocked()) { updateForLockScreen(); return false }
                     pressed = hit(e.x); invalidate()
                     if (pressed >= 0) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     if (pressed == 2) startCapture()
