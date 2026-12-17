@@ -130,10 +130,14 @@ class ForceStopper(private val service: AccessibilityService) {
             val waited = SystemClock.uptimeMillis() - phaseAt
             when (phase) {
                 Phase.OPENING -> {
-                    val button = settingsNodes().firstNotNullOfOrNull { forceStopButton(it) }
+                    val roots = settingsNodes()
+                    val button = roots.firstNotNullOfOrNull { forceStopButton(it) }
+                    log("opening ${current}: ${roots.size} Settings windows, button=${button != null} enabled=${button?.isEnabled} label=$forceStopLabel waited=$waited")
                     when {
                         button != null && button.isEnabled -> {
-                            if (click(button)) setPhase(Phase.CONFIRM)
+                            val clicked = click(button)
+                            log("force stop clicked=$clicked")
+                            if (clicked) setPhase(Phase.CONFIRM)
                         }
                         // A greyed-out Force stop: the app isn't running. Settings may grey it for
                         // a moment while it checks, so only believe it after a short while.
@@ -142,9 +146,13 @@ class ForceStopper(private val service: AccessibilityService) {
                     }
                 }
                 Phase.CONFIRM -> {
+                    // The classic dialog's OK has Android's id; Settings' newer (Compose) dialog has
+                    // none, only its text, so it is found by that.
                     val ok = settingsNodes().firstNotNullOfOrNull { root ->
                         root.findAccessibilityNodeInfosByViewId("android:id/button1").firstOrNull()
+                            ?: findByText(root, okLabels)
                     }
+                    log("confirm: ok=${ok != null} labels=$okLabels waited=$waited")
                     if (ok != null && click(ok)) { main.postDelayed({ finishApp() }, 200); setPhase(Phase.LEAVING); return }
                     if (waited > 2500) { finishApp(); return }
                 }
@@ -190,11 +198,39 @@ class ForceStopper(private val service: AccessibilityService) {
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Force stop"
     }
 
-    private fun forceStopButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val byText = root.findAccessibilityNodeInfosByText(forceStopLabel)
-            .firstOrNull { it.text?.toString()?.trim().equals(forceStopLabel, ignoreCase = true) }
-        return byText ?: root.findAccessibilityNodeInfosByViewId("$SETTINGS:id/force_stop_button").firstOrNull()
+    /** "OK" as Settings and Android write it in the phone's language. */
+    private val okLabels: List<String> by lazy {
+        val fromSettings = runCatching {
+            val r = service.packageManager.getResourcesForApplication(SETTINGS)
+            r.getString(r.getIdentifier("dlg_ok", "string", SETTINGS))
+        }.getOrNull()
+        listOfNotNull(fromSettings, runCatching { service.getString(android.R.string.ok) }.getOrNull(), "OK")
+            .filter { it.isNotBlank() }.distinct()
     }
+
+    private fun forceStopButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        return root.findAccessibilityNodeInfosByViewId("$SETTINGS:id/force_stop_button").firstOrNull()
+            ?: findByText(root, listOf(forceStopLabel, "Force stop"))
+    }
+
+    /**
+     * The first node whose text is one of [labels]. Walks the tree itself: Android's own text
+     * search finds nothing in Settings' newer (Compose) screens.
+     */
+    private fun findByText(root: AccessibilityNodeInfo, labels: List<String>): AccessibilityNodeInfo? {
+        val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (stack.isNotEmpty() && seen < 800) {
+            val n = stack.removeLast()
+            seen++
+            val t = n.text?.toString()?.trim()
+            if (t != null && labels.any { it.equals(t, ignoreCase = true) }) return n
+            for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.addLast(it) }
+        }
+        return null
+    }
+
+    private fun log(m: String) = android.util.Log.d("ForceStop", m)
 
     /** Clicks the node, or the nearest clickable one holding it. */
     private fun click(node: AccessibilityNodeInfo): Boolean {
