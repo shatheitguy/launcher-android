@@ -236,10 +236,6 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                         // give it a moment to wind down its service, then the process can go.
                         if (com.shatheitguy.launcher.data.MediaStop.stop(context, pkg)) runCatching { Thread.sleep(800) }
                         runCatching { am.killBackgroundProcesses(pkg) }
-                        // Then the gestures force-stop it, so nothing of it keeps running.
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            com.shatheitguy.launcher.nav.HomeSignals.onForceStop?.invoke(pkg)
-                        }
                     }.start()
                 }
                 SwitcherCarousel(

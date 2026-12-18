@@ -47,7 +47,6 @@ class NavGestureService : AccessibilityService() {
         override fun onChange(selfChange: Boolean) = applyNavMode()
     }
 
-    private val stopper by lazy { ForceStopper(this) }
 
     // ---- The lock screen ----
     // Home's strip and bar are drawn over everything, the lock screen included: left as they were,
@@ -87,7 +86,6 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
-        HomeSignals.onForceStop = { if (!deviceLocked()) stopper.request(it) }
         runCatching {
             registerReceiver(screenReceiver, android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
@@ -95,7 +93,7 @@ class NavGestureService : AccessibilityService() {
         }
         // Opening an app from Home: a closing card must not linger over it.
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
-        HomeSignals.onHomeIdle = { captureHome(); stopper.homeIdle() }
+        HomeSignals.onHomeIdle = { captureHome() }
         HomeSignals.homeBlurNow = { homeBlurFor(screenSideways()) }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
@@ -268,8 +266,6 @@ class NavGestureService : AccessibilityService() {
         updateForLockScreen()
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
-        // App Info opened to force-stop a closed card's app: not an app coming to the front.
-        if (stopper.busy && pkg == ForceStopper.SETTINGS) return
         if (lockIgnored != null && pkg != lockIgnored && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) lockIgnored = null
         if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
@@ -717,8 +713,6 @@ class NavGestureService : AccessibilityService() {
         HomeSignals.onLeavingHome = null
         HomeSignals.onHomeIdle = null
         HomeSignals.onHomeDrawn = null
-        HomeSignals.onForceStop = null
-        stopper.shutdown()
         runCatching { unregisterReceiver(screenReceiver) }
         removeCard()
         removeSide()

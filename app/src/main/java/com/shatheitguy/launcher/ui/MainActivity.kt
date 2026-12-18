@@ -76,7 +76,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
             isAppearanceLightNavigationBars = false
         }
         ui = UiState(vm)
-        com.shatheitguy.launcher.nav.HomeSignals.homeStill = stillHook
         if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) { ui.settingsPage = SettingsPage.MAIN; ui.settingsOpen = true }
         if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.blurAtOnce = true; ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
@@ -163,12 +162,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
         inFront = true
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
-        // Back from a force-stop in Settings (closing a Recent apps card): nothing has changed,
-        // so none of the refreshes below (they stuttered Recent apps just as it came back).
-        if (android.os.SystemClock.uptimeMillis() < com.shatheitguy.launcher.nav.HomeSignals.quietResumeUntil) {
-            com.shatheitguy.launcher.nav.HomeSignals.quietResumeUntil = 0L
-            return
-        }
         ui.resumeCount++
         vm.layoutTransfer(getExternalFilesDir(null))
         lifecycleScope.launch { vm.weather.refresh() }
@@ -187,20 +180,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (ui.settingsOpen) noteSettings()
         inFront = false
     }
-
-    private val stillHook: () -> android.graphics.Bitmap? = { drawStill() }
-
-    /** Home's window drawn into a picture at half size (for the force-stop cover), or null. */
-    private fun drawStill(): android.graphics.Bitmap? = runCatching {
-        val v = window.decorView
-        if (v.width <= 0 || v.height <= 0) return null
-        val k = 0.5f
-        val b = android.graphics.Bitmap.createBitmap((v.width * k).toInt(), (v.height * k).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(b)
-        c.scale(k, k)
-        v.draw(c)
-        b
-    }.getOrNull()
 
     /** Home is the screen in front (between onResume and onPause). */
     private var inFront = false
@@ -222,12 +201,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
             v.draw(c)
             com.shatheitguy.launcher.data.Snapshots.put(com.shatheitguy.launcher.data.RecentApps.HOME_SETTINGS, b.asImageBitmap())
         }
-    }
-
-    override fun onDestroy() {
-        // Only this window's picture: a newer Home window may have taken over already.
-        if (com.shatheitguy.launcher.nav.HomeSignals.homeStill === stillHook) com.shatheitguy.launcher.nav.HomeSignals.homeStill = null
-        super.onDestroy()
     }
 
     override fun onStop() {

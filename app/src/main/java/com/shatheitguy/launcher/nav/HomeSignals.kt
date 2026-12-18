@@ -7,21 +7,6 @@ package com.shatheitguy.launcher.nav
 object HomeSignals {
     @Volatile var onSwitcherDrawn: (() -> Unit)? = null
 
-    /**
-     * Home's window as it looks now, drawn by Home itself (no wallpaper: Android draws that behind
-     * the window). Main thread. The cover while a closed card's app is force-stopped.
-     */
-    @Volatile var homeStill: (() -> android.graphics.Bitmap?)? = null
-
-    /**
-     * Until this uptime Home's next resume is Home coming back from a force-stop in Settings,
-     * not you returning: it skips its usual refreshes.
-     */
-    @Volatile var quietResumeUntil = 0L
-
-    /** A card was closed in Recent apps: the gestures force-stop its app. Main thread. */
-    @Volatile var onForceStop: ((String) -> Unit)? = null
-
     fun switcherDrawn() { onSwitcherDrawn?.invoke() }
 
     /**
