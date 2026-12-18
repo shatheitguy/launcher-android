@@ -326,17 +326,22 @@ private fun SwitcherCarousel(
             apps.forEachIndexed { index, app ->
                 androidx.compose.runtime.key(app.key) {
                     // When a card is closed the ones behind it glide up a place instead of jumping.
-                    val slot by androidx.compose.animation.core.animateFloatAsState(
+                    val slotState = androidx.compose.animation.core.animateFloatAsState(
                         index.toFloat(), androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 500f), label = "slot",
                     )
                     // d > 0: behind the front card (to the left); d < 0: already swiped past (right).
-                    val d = slot - pos.value
-                    if (d >= -1.6f && d <= 5f) SwitcherCard(
+                    // Only whether the card is in view is read while building the cards: reading the
+                    // scroll position here rebuilt every card on every frame of a swipe (jerky).
+                    // Where it sits is read in the graphics layer below, which only moves it.
+                    val inView by remember {
+                        androidx.compose.runtime.derivedStateOf { (slotState.value - pos.value).let { it >= -1.6f && it <= 5f } }
+                    }
+                    if (inView) SwitcherCard(
                         vm, ui, host, app, cardW, cardH,
                         Modifier
                             .zIndex(-index.toFloat())
                             .graphicsLayer {
-                                val dd = slot - pos.value
+                                val dd = slotState.value - pos.value
                                 translationX = if (dd >= 0f) -dd * behind else -dd * ahead
                                 val depth = dd.coerceIn(0f, 4f)
                                 val sc = 1f - depth * 0.035f

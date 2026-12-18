@@ -59,35 +59,9 @@ class NavGestureService : AccessibilityService() {
 
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            when (i.action) {
-                // Up before the screen comes back on, so Android's own lock screen never flashes first.
-                Intent.ACTION_SCREEN_OFF -> showHomeLockScreen(onlyIfLocked = false)
-                Intent.ACTION_SCREEN_ON -> showHomeLockScreen(onlyIfLocked = true)
-            }
             updateForLockScreen()
             // Android can say the screen is on a moment before the lock screen reports itself.
             main.postDelayed({ updateForLockScreen() }, 300)
-        }
-    }
-
-    /** Home's lock screen (Settings > Lock Screen), unless a call is ringing or under way. */
-    private fun showHomeLockScreen(onlyIfLocked: Boolean) {
-        val on = runCatching {
-            getSharedPreferences(com.shatheitguy.launcher.data.PREFS_FILE, Context.MODE_PRIVATE)
-                .getBoolean(com.shatheitguy.launcher.data.LOCK_SCREEN, false)
-        }.getOrDefault(false)
-        if (!on || com.shatheitguy.launcher.ui.LockScreenActivity.showing) return
-        if (onlyIfLocked && !deviceLocked()) return
-        val mode = runCatching { getSystemService(android.media.AudioManager::class.java).mode }.getOrDefault(0)
-        if (mode == android.media.AudioManager.MODE_RINGTONE || mode == android.media.AudioManager.MODE_IN_CALL ||
-            mode == android.media.AudioManager.MODE_IN_COMMUNICATION) return
-        clearOverlays()
-        runCatching {
-            startActivity(
-                Intent(this, com.shatheitguy.launcher.ui.LockScreenActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
-                ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle(),
-            )
         }
     }
 

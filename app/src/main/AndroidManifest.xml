@@ -61,19 +61,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Home's lock screen, over Android's own (which still does the locking). -->
-        <activity
-            android:name=".ui.LockScreenActivity"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:taskAffinity="com.shatheitguy.launcher.lock"
-            android:excludeFromRecents="true"
-            android:showWhenLocked="true"
-            android:screenOrientation="nosensor"
-            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
-            android:theme="@style/Theme.Launcher"
-            tools:targetApi="27" />
-
         <receiver
             android:name=".data.UpdateResultReceiver"
             android:exported="false" />

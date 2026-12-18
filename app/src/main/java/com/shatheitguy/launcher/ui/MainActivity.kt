@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         }
         ui = UiState(vm)
         com.shatheitguy.launcher.nav.HomeSignals.homeStill = stillHook
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) { ui.settingsPage = intent.getStringExtra(EXTRA_SETTINGS_PAGE) ?: SettingsPage.MAIN; ui.settingsOpen = true }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) { ui.settingsPage = SettingsPage.MAIN; ui.settingsOpen = true }
         if (intent?.getBooleanExtra(EXTRA_OPEN_SWITCHER, false) == true) { ui.switcherFrom = intent.getStringExtra(EXTRA_SWITCHER_FROM); ui.switcherFromScale = intent.getFloatExtra(EXTRA_SWITCHER_SCALE, 1f); ui.blurAtOnce = true; ui.switcherOpen = true }
         hintDismissed = vm.prefs.seenDefaultHomeHint
         // Android restarts Home when its theme changes (a System Icon Shape picked in Settings):
@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (ui.settingsOpen && inFront) noteSettings()
         if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
             ui.home(alreadyOnHome = false)
-            ui.settingsPage = intent.getStringExtra(EXTRA_SETTINGS_PAGE) ?: SettingsPage.MAIN
+            ui.settingsPage = SettingsPage.MAIN
             ui.settingsOpen = true
             return
         }
@@ -448,8 +448,6 @@ class MainActivity : ComponentActivity(), LauncherHost {
         const val EXTRA_OPEN_SWITCHER = "com.shatheitguy.launcher.OPEN_SWITCHER"
         /** Opens Home's own Settings (in place of a system screen that can't work with Home). */
         const val EXTRA_OPEN_SETTINGS = "com.shatheitguy.launcher.OPEN_SETTINGS"
-        /** With [EXTRA_OPEN_SETTINGS]: the page to open on (a SettingsPage value). */
-        const val EXTRA_SETTINGS_PAGE = "com.shatheitguy.launcher.SETTINGS_PAGE"
         /** The app Recent apps was opened from: its picture zooms down into its card. */
         const val EXTRA_SWITCHER_FROM = "com.shatheitguy.launcher.SWITCHER_FROM"
         /** How small the app's picture already is (the swipe shrank it), so the zoom carries on from there. */
