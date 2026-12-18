@@ -163,6 +163,12 @@ class MainActivity : ComponentActivity(), LauncherHost {
         inFront = true
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
+        // Back from a force-stop in Settings (closing a Recent apps card): nothing has changed,
+        // so none of the refreshes below (they stuttered Recent apps just as it came back).
+        if (android.os.SystemClock.uptimeMillis() < com.shatheitguy.launcher.nav.HomeSignals.quietResumeUntil) {
+            com.shatheitguy.launcher.nav.HomeSignals.quietResumeUntil = 0L
+            return
+        }
         ui.resumeCount++
         vm.layoutTransfer(getExternalFilesDir(null))
         lifecycleScope.launch { vm.weather.refresh() }

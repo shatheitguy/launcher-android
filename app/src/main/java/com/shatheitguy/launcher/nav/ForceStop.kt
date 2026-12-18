@@ -42,10 +42,29 @@ class ForceStopper(private val service: AccessibilityService) {
     private var startedAt = 0L
     private var cover: View? = null
 
-    private enum class Phase { IDLE, PICTURE, OPENING, CONFIRM, LEAVING }
+    private enum class Phase { IDLE, WAITING, PICTURE, OPENING, CONFIRM, LEAVING }
 
     /** Settings is up for a force stop: its windows are not an app coming to the front. */
-    val busy: Boolean get() = phase != Phase.IDLE
+    val busy: Boolean get() = phase != Phase.IDLE && phase != Phase.WAITING
+
+    /** Copies screenshots into plain pictures off the main thread. */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
+     * Closing cards stays instant: the apps are force-stopped together once no card has been
+     * closed for [SETTLE_MS] (each force-stop takes Settings about a second, and doing them one by
+     * one as cards were closed froze Recent apps for that long each time). Only with Home in front:
+     * if an app was opened meanwhile, they wait until Home is back.
+     */
+    private val settled = Runnable {
+        if (phase != Phase.WAITING) return@Runnable
+        if (HomeSignals.homeInFront) begin() else { phase = Phase.IDLE; log("waiting for Home: ${queue.size} queued") }
+    }
+
+    /** Home is back in front and settled: force-stop anything still waiting. Main thread. */
+    fun homeIdle() {
+        if (phase == Phase.IDLE && queue.isNotEmpty()) { phase = Phase.WAITING; main.removeCallbacks(settled); main.postDelayed(settled, SETTLE_MS) }
+    }
 
     /** Main thread. */
     fun request(pkg: String) {
@@ -54,11 +73,16 @@ class ForceStopper(private val service: AccessibilityService) {
         if (inCall()) { log("skipped $pkg: call in progress"); return }
         if (!runCatching { stoppable(pkg) }.getOrDefault(false) || pkg == current || pkg in queue) return
         queue.addLast(pkg)
-        if (phase == Phase.IDLE) begin()
+        if (phase == Phase.IDLE || phase == Phase.WAITING) {
+            phase = Phase.WAITING
+            main.removeCallbacks(settled)
+            main.postDelayed(settled, SETTLE_MS)
+        }
     }
 
     fun shutdown() {
         main.removeCallbacksAndMessages(null)
+        worker.shutdownNow()
         queue.clear()
         removeCover()
         phase = Phase.IDLE
@@ -91,11 +115,10 @@ class ForceStopper(private val service: AccessibilityService) {
         phase = Phase.PICTURE
         startedAt = System.currentTimeMillis()
         RecentApps.hideSettingsFrom(startedAt)
-        // The card is still flying off: let it go before the picture.
         // A screenshot looks exactly like Recent apps (blur included). Android refuses one taken
         // too soon after another, so a refusal is retried once; then Home draws the picture
         // itself (sharp background, but never the dark cover that looked like dimming).
-        main.postDelayed({
+        main.post {
             takeStill { first ->
                 if (first != null) { log("cover: screenshot"); showCover(first); next() }
                 else main.postDelayed({
@@ -106,7 +129,7 @@ class ForceStopper(private val service: AccessibilityService) {
                     }
                 }, 350)
             }
-        }, 380)
+        }
     }
 
     /** Home's window picture over the blurred Home Screen (the wallpaper isn't in Home's window). */
@@ -136,9 +159,14 @@ class ForceStopper(private val service: AccessibilityService) {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     val hw = result.hardwareBuffer
-                    val b = runCatching { Bitmap.wrapHardwareBuffer(hw, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-                    runCatching { hw.close() }
-                    go(b)
+                    // The copy takes tens of milliseconds: not on the main thread, where it stuttered Recent apps.
+                    runCatching {
+                        worker.execute {
+                            val b = runCatching { Bitmap.wrapHardwareBuffer(hw, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                            runCatching { hw.close() }
+                            main.post { go(b) }
+                        }
+                    }.onFailure { runCatching { hw.close() }; go(null) }
                 }
                 override fun onFailure(errorCode: Int) { log("screenshot refused: $errorCode"); go(null) }
             })
@@ -208,6 +236,9 @@ class ForceStopper(private val service: AccessibilityService) {
     /** Back to Recent apps as it was: Home's screen, with no request to change anything on it. */
     private fun leave() {
         setPhase(Phase.LEAVING)
+        // Home comes back from this as from any app: it skips the work it does then (reloading
+        // Recent apps, weather, badges), which stuttered Recent apps just after.
+        HomeSignals.quietResumeUntil = SystemClock.uptimeMillis() + 3000
         runCatching {
             service.startActivity(
                 Intent(service, MainActivity::class.java)
@@ -313,6 +344,7 @@ class ForceStopper(private val service: AccessibilityService) {
     companion object {
         const val SETTINGS = "com.android.settings"
         private const val POLL_MS = 100L
+        private const val SETTLE_MS = 1100L
         private val NEVER = setOf(SETTINGS, "android", "com.android.systemui", "com.android.phone", "com.google.android.gms")
     }
 }

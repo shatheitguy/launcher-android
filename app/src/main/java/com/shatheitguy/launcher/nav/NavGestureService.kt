@@ -121,7 +121,7 @@ class NavGestureService : AccessibilityService() {
         }
         // Opening an app from Home: a closing card must not linger over it.
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
-        HomeSignals.onHomeIdle = { captureHome() }
+        HomeSignals.onHomeIdle = { captureHome(); stopper.homeIdle() }
         HomeSignals.homeBlurNow = { homeBlurFor(screenSideways()) }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
