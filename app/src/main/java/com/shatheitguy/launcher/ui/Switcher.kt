@@ -381,20 +381,49 @@ private fun SwitcherCard(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var total = androidx.compose.ui.geometry.Offset.Zero
                     var mine = false
+                    // The finger is tracked from the moment it lands, so a quick flick has its speed.
+                    tracker.resetTracking()
+                    tracker.addPosition(down.uptimeMillis, down.position)
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
                         val c = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                        if (!c.pressed) return@awaitEachGesture
-                        total += c.positionChange()
                         val ax = kotlin.math.abs(total.x)
                         val ay = kotlin.math.abs(total.y)
-                        if (ay > slop * 0.6f && ay > ax * 1.1f) { mine = true; c.consume(); break }
-                        if (ax > slop) break
+                        if (!c.pressed) {
+                            // Let go before the gesture was clearly the card's. A quick flick upward
+                            // still closes it; any other real movement is not a tap either (it
+                            // opened the app, or on the space around the card closed Recent apps).
+                            if (total.y < 0f && ay >= ax) {
+                                val v = tracker.calculateVelocity().y
+                                // Short but fast: the speed alone says it was a flick to close.
+                                if (CardSwipe.closes(total.y, v, hPx, density.density) || v / density.density < -650f) {
+                                    c.consume()
+                                    settling?.cancel()
+                                    lift = total.y
+                                    settling = scope.launch {
+                                        val to = -hPx * 1.25f
+                                        androidx.compose.animation.core.animate(total.y, to, v,
+                                            androidx.compose.animation.core.tween(CardSwipe.flyMillis(total.y - to, v), easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { x, _ -> lift = x }
+                                        onClose()
+                                    }
+                                    return@awaitEachGesture
+                                }
+                            }
+                            if (ax > slop * 0.35f || ay > slop * 0.35f) c.consume()
+                            return@awaitEachGesture
+                        }
+                        tracker.addPosition(c.uptimeMillis, c.position)
+                        total += c.positionChange()
+                        val nx = kotlin.math.abs(total.x)
+                        val ny = kotlin.math.abs(total.y)
+                        // Upward unless clearly sideways: a thumb's flick runs a little diagonal.
+                        if (ny > slop * 0.5f && ny > nx * 0.75f) { mine = true; c.consume(); break }
+                        if (nx > slop && nx > ny * 1.5f) break
                     }
                     if (!mine) return@awaitEachGesture
                     settling?.cancel()
-                    tracker.resetTracking()
-                    tracker.addPosition(down.uptimeMillis, down.position)
+                    // The way the finger has already come counts too.
+                    lift = total.y.coerceAtMost(0f)
                     var ok = false
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
