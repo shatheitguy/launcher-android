@@ -29,6 +29,19 @@ object HomeSignals {
 
     fun leavingHome() { onLeavingHome?.invoke() }
 
+    /**
+     * Nothing of Home's own (Recent apps, a folder, Settings…) is over the Home Screen. A picture
+     * of Home taken otherwise had Recent apps' cards in it: a card closed there then showed
+     * faintly behind the next app swiped up, and went away a moment later.
+     */
+    @Volatile var homeClear = true
+
+    /** The same, asked of Home this very moment. Main thread. */
+    @Volatile var nothingOverHome: (() -> Boolean)? = null
+
+    /** Something has just opened over the Home Screen: a picture of it on its way is no good. Main thread. */
+    @Volatile var onHomeCovered: (() -> Unit)? = null
+
     /** Home has settled on screen with nothing over it. Main thread. */
     @Volatile var onHomeIdle: (() -> Unit)? = null
 

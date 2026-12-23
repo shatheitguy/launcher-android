@@ -64,15 +64,24 @@ class NavGestureService : AccessibilityService() {
         }
     }
 
+    /** Unlocking isn't always announced: while the screen is on and locked, look again. */
+    private val lockRecheck = Runnable { updateForLockScreen() }
+
     private fun updateForLockScreen() {
         val locked = deviceLocked()
+        main.removeCallbacks(lockRecheck)
+        if (locked && runCatching { getSystemService(android.os.PowerManager::class.java).isInteractive }.getOrDefault(false))
+            main.postDelayed(lockRecheck, 700)
         if (locked == lockedNow) return
         lockedNow = locked
         val v = strip ?: return
         val lp = stripLp ?: return
+        (v as? StripView)?.locked = locked
         if (locked) {
             clearOverlays()
-            v.visibility = View.INVISIBLE
+            // The line shows on the lock screen, as on iOS (where Android draws none itself); it
+            // takes no touches.
+            v.visibility = if (v is StripView && !v.systemLine) View.VISIBLE else View.INVISIBLE
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
         } else {
@@ -93,7 +102,8 @@ class NavGestureService : AccessibilityService() {
         }
         // Opening an app from Home: a closing card must not linger over it.
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
-        HomeSignals.onHomeIdle = { captureHome() }
+        HomeSignals.onHomeIdle = { fitStrip(); captureHome() }
+        HomeSignals.onHomeCovered = { homeLeft() }
         HomeSignals.homeBlurNow = { homeBlurFor(screenSideways()) }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
@@ -122,21 +132,76 @@ class NavGestureService : AccessibilityService() {
     private var lockScreenUp = false
     private var lockPkg: String? = null
 
+    /** Only its timing made it look like a lock screen, not its name. */
+    private var lockGuessed = false
+
+    /**
+     * Android's fingerprint prompt is up. Its window goes by the app's own words ("Unlock My
+     * Bank"), so it's known by Android's own buttons in it, or, where a phone maker has renamed
+     * those, by showing its window's title as text; nothing else in it is looked at.
+     */
+    private fun fingerprintUp(): Boolean = runCatching {
+        windows.any { w ->
+            (w.isFocused || w.isActive) && w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM &&
+                w.root?.let { root ->
+                    root.packageName == "com.android.systemui" &&
+                        promptIn(root, w.title)
+                } == true
+        }
+    }.getOrDefault(false)
+
+    private val promptParts = listOf("button_negative", "button_use_credential", "button_cancel", "biometric_icon", "lockPassword", "lockPattern")
+
+    /** Goes through the window's items itself: Android's own lookups come back empty for this window. */
+    private fun promptIn(root: android.view.accessibility.AccessibilityNodeInfo, title: CharSequence?): Boolean {
+        val t = title?.toString()?.trim().orEmpty()
+        val todo = ArrayDeque(listOf(root))
+        var seen = 0
+        while (todo.isNotEmpty() && seen++ < 80) {
+            val n = todo.removeFirst()
+            if (n.viewIdResourceName?.substringAfter(":id/") in promptParts) return true
+            if (t.isNotEmpty() && n.text?.toString()?.trim() == t) return true
+            for (i in 0 until n.childCount) n.getChild(i)?.let { todo.addLast(it) }
+        }
+        return false
+    }
+
+    private val promptLook = Runnable {
+        if (!lockScreenUp && !lockedNow && fingerprintUp()) {
+            android.util.Log.d("NavGesture", "fingerprint prompt: stepping aside")
+            lockGuessed = false
+            stepAsideForLock(true, frontPackage)
+        }
+    }
+
+    /**
+     * The windows changed: is one a fingerprint prompt? It's announced before there is anything in
+     * it, so it's looked at again over the next second.
+     */
+    private fun lookForPrompt() {
+        main.removeCallbacks(promptLook)
+        if (lockScreenUp || lockedNow) return
+        for (ms in longArrayOf(60, 300, 700, 1200)) main.postDelayed(promptLook, ms)
+    }
+
     private fun stepAsideForLock(on: Boolean, pkg: String? = null) {
         if (on == lockScreenUp) return
         main.removeCallbacks(lockCheck)
         lockScreenUp = on
+        promptAt = 0L
         if (on) { lockPkg = pkg; lockSince = SystemClock.uptimeMillis(); clearOverlays(); removeStrip(); main.postDelayed(lockCheck, 250) }
         else { lockPkg = null; applyNavMode() }
     }
 
     private var lockSince = 0L
+    /** When the fingerprint prompt was last seen while the bar is away; 0 if it hasn't been. */
+    private var promptAt = 0L
     /** A screen that kept the bar away too long; ignored until another app comes to the front. */
     private var lockIgnored: String? = null
 
     /**
-     * The bar is never gone for long: the fingerprint check has started within a moment, so after
-     * 3 s (or as soon as the lock screen isn't the screen in front) the bar comes back. A screen
+     * The bar is never gone for good: it comes back as soon as the lock screen isn't the screen in
+     * front, or after 12 s (3 s for one only guessed to be a lock screen). A screen
      * wrongly taken for a lock screen can never leave the phone without Home's navigation.
      */
     private val lockCheck = object : Runnable {
@@ -144,23 +209,37 @@ class NavGestureService : AccessibilityService() {
             if (!lockScreenUp) return
             val front = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
             val gone = front != null && front != lockPkg && front != "com.android.systemui"
+            val since = SystemClock.uptimeMillis() - lockSince
+            // A fingerprint prompt is waiting for a finger: nothing of Home's may come over it.
+            val now = SystemClock.uptimeMillis()
+            if (since < 30_000 && fingerprintUp()) { promptAt = now; main.postDelayed(this, 250); return }
+            // It was there and has gone: the finger was read (or the prompt closed).
+            if (promptAt != 0L && now - promptAt > 700) { stepAsideForLock(false); return }
+            // One known to be a lock screen gets longer: coming back over it after 3 s stopped the
+            // fingerprint from working for anyone who took longer than that.
             if (gone) stepAsideForLock(false)
-            else if (SystemClock.uptimeMillis() - lockSince > 3000) {
-                // Still up after 3 s: whatever this screen is, it doesn't send the bar away again.
+            else if (since > (if (lockGuessed) 3000 else 12_000)) {
+                // Still up after that: whatever this screen is, it doesn't send the bar away again.
                 lockIgnored = lockPkg
                 stepAsideForLock(false)
             } else main.postDelayed(this, 250)
         }
     }
 
-    private val lockNames = Regex("(?i)(applock|app_lock|lockactivity|lockscreen|confirmlock|unlockactivity|biometric|fingerprint)")
+    private val lockNames = Regex(
+        "(?i)(applock|app_lock|appauthentication|authenticationactivity|lockactivity|lockscreen|confirmlock|" +
+            "devicecredential|unlock|biometric|fingerprint|passcode|pinactivity|pinentry)",
+    )
+
+    /** Android's own small windows that come up as an app opens; none is a lock screen. */
+    private val notLocks = Regex("(?i)(permissioncontroller|packageinstaller|com\\.google\\.android\\.gms|^android$)")
 
     /** A lock screen: named like one, or another app's screen coming up right as an app was opened. */
     private fun isLockScreen(pkg: String, cls: String): Boolean {
         if (pkg == packageName || pkg.contains("inputmethod") || pkg.contains("keyboard")) return false
         if (pkg == lockIgnored) return false
         if (lockNames.containsMatchIn(cls) || pkg.contains("applock", ignoreCase = true)) return true
-        if (pkg == "com.android.systemui") return false
+        if (pkg == "com.android.systemui" || notLocks.containsMatchIn(pkg)) return false
         val opened = HomeSignals.openedPkg ?: return false
         return pkg != opened && SystemClock.uptimeMillis() - HomeSignals.openedAt < 2500
     }
@@ -181,19 +260,22 @@ class NavGestureService : AccessibilityService() {
         if (lockedNow) return
         val v = strip ?: return
         val lp = stripLp ?: return
-        val ime = runCatching { windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
-            .getOrDefault(false)
+        val d = resources.displayMetrics.density
+        // A real keyboard along the bottom; a small floating one or a pen toolbar doesn't count.
+        val ime = runCatching {
+            windows.any { w ->
+                w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD && android.graphics.Rect().let {
+                    w.getBoundsInScreen(it)
+                    it.height() > 120 * d && it.width() > resources.displayMetrics.widthPixels * 0.6f
+                }
+            }
+        }.getOrDefault(false)
         if (ime == keyboardShown) return
         keyboardShown = ime
-        val d = resources.displayMetrics.density
         val wm = getSystemService(WindowManager::class.java)
         if (v is StripView) {
-            // Gestures: with no system bar (tablets) the keyboard reaches the edge, so only a thin
-            // strip stays under its keys. Phones keep Android's bar under the keyboard: the strip
-            // stays over all of it (shrunk to 14 dp, swipes starting a little up the bar missed).
-            lp.height = if (v.systemLine) maxOf(systemBarPx(), (20 * d).toInt()) else if (ime) (14 * d).toInt() else (34 * d).toInt()
             v.keyboard = ime
-            runCatching { wm.updateViewLayout(v, lp) }
+            fitStrip()
             return
         }
         // Buttons: phones draw Android's bar under ours and the keyboard sits above both, so the
@@ -255,7 +337,12 @@ class NavGestureService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) { updateForLockScreen(); updateForKeyboard(); return }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            updateForLockScreen()
+            lookForPrompt()
+            updateForKeyboard()
+            return
+        }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // Settings > Personalize tapped: Home's own Settings opens straight away, before
             // Personalize crashes (Android then closes Settings and shows the previous app).
@@ -264,13 +351,27 @@ class NavGestureService : AccessibilityService() {
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         updateForLockScreen()
+        if (event.packageName == "com.android.systemui") lookForPrompt()
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
         if (lockIgnored != null && pkg != lockIgnored && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) lockIgnored = null
-        if (isLockScreen(pkg, cls)) { HomeSignals.openedPkg = null; stepAsideForLock(true, pkg) }
+        if (isLockScreen(pkg, cls)) {
+            if (!lockScreenUp) lockGuessed = !lockNames.containsMatchIn(cls) && !pkg.contains("applock", ignoreCase = true)
+            HomeSignals.openedPkg = null
+            stepAsideForLock(true, pkg)
+        }
+        // An app's own lock (WhatsApp's, a bank's) unlocked: its next screen is the app itself.
+        else if (lockScreenUp && !lockGuessed && pkg == lockPkg && pkg != "com.android.systemui" &&
+            cls.contains('.') && !cls.startsWith("android.") && !cls.startsWith("androidx.") && !fingerprintUp()) stepAsideForLock(false)
         else if (lockScreenUp && pkg != lockPkg && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) stepAsideForLock(false)
         if (pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")) return
-        if (pkg != packageName && pkg != "android") com.shatheitguy.launcher.data.RecentApps.sawFront(pkg)
+        if (pkg != packageName && pkg != "android") {
+            com.shatheitguy.launcher.data.RecentApps.sawFront(pkg)
+            // Closed, then opened some other way (a notification): in use again, so it keeps its screens.
+            Snapshots.takeFresh(this, pkg)
+        }
+        // The strip should always be there; if adding it ever failed, try again.
+        if (strip == null && !lockScreenUp) applyNavMode()
         // Settings > Personalize opens Motorola's own Personalize screen, which needs Motorola's
         // launcher (gone on this phone) and crashes: Home's own Settings opens instead.
         // It usually fails before its screen even shows, so Android's "Personalize keeps stopping"
@@ -308,10 +409,13 @@ class NavGestureService : AccessibilityService() {
         // shown over an app by a system piece (Google's sign-in helper, permissions) doesn't count.
         if (pkg != packageName && isApp(pkg)) lastApp = pkg
         if (arrived && pkg != packageName && sideList.isNotEmpty() && pkg !in sideList && isApp(pkg)) sideList = emptyList()
+        fitStrip()
         (strip as? StripView)?.let { s ->
             s.showHandle = pkg != packageName
             // Dark line over a light app, light over a dark one, from the app's last picture.
             if (pkg != packageName) runCatching { Snapshots.shots[pkg]?.asAndroidBitmap() }.getOrNull()?.let { s.inkFrom(it) }
+            // An app just opened: the line shows for a moment, then goes, as on iOS.
+            if (arrived && pkg != packageName && isApp(pkg)) s.showLineBriefly()
         }
     }
 
@@ -649,8 +753,11 @@ class NavGestureService : AccessibilityService() {
     private var homeGen = 0
     private fun homeLeft() { homeGen++; main.removeCallbacks(captureLater) }
 
+    /** Nothing of Home's own is over it, nor still fading out. Main thread. */
+    private fun homeBare() = HomeSignals.homeInFront && HomeSignals.homeClear && HomeSignals.nothingOverHome?.invoke() != false
+
     private fun captureHome() {
-        if (Build.VERSION.SDK_INT < 30 || !HomeSignals.homeInFront || card != null || side != null || keyboardShown) return
+        if (Build.VERSION.SDK_INT < 30 || !homeBare() || card != null || side != null || keyboardShown) return
         if (screenCovered()) return
         val now = SystemClock.uptimeMillis()
         // At most one picture every 0.7 s; one asked for sooner is taken then, not dropped,
@@ -680,7 +787,9 @@ class NavGestureService : AccessibilityService() {
                             // faded over Home behind every close.
                             val blur = blurOf(small)
                             main.post {
-                                if (HomeSignals.homeInFront && gen == homeGen && page == HomeSignals.homePage) {
+                                val good = homeBare() && gen == homeGen
+                                android.util.Log.d("NavGesture", "home picture ${if (good) "kept" else "dropped"}")
+                                if (good && page == HomeSignals.homePage) {
                                     if (small.width > small.height) { homeShotSideways = small; homeBlurSideways = blur; homePageSideways = page }
                                     else { homeShotUpright = small; homeBlurUpright = blur; homePageUpright = page }
                                 }
@@ -707,11 +816,14 @@ class NavGestureService : AccessibilityService() {
     override fun onDestroy() {
         HomeSignals.homeBlurNow = null
         main.removeCallbacks(watchdog)
+        main.removeCallbacks(promptLook)
+        main.removeCallbacks(lockRecheck)
         main.removeCallbacks(sideGiveUp)
         main.removeCallbacks(switcherGiveUp)
         com.shatheitguy.launcher.nav.HomeSignals.onSwitcherDrawn = null
         HomeSignals.onLeavingHome = null
         HomeSignals.onHomeIdle = null
+        HomeSignals.onHomeCovered = null
         HomeSignals.onHomeDrawn = null
         runCatching { unregisterReceiver(screenReceiver) }
         removeCard()
@@ -742,16 +854,92 @@ class NavGestureService : AccessibilityService() {
             .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
     }.getOrDefault(0)
 
+    /**
+     * The gesture strip's height. Over apps: a little taller than Android's own bar, so a thumb
+     * starting just above the edge still lands on it; taps go through to the app (see [passTap]).
+     * On the Home Screen: just the room under the dock ([NavBar.handleDp]), or it would lie over
+     * the lower part of the dock's icons. With a keyboard: Android's bar under it (phones), or a
+     * thin edge under its keys (tablets, where the keyboard reaches the edge).
+     */
+    private fun stripPx(): Int {
+        val d = resources.displayMetrics.density
+        val system = systemBarPx()
+        return when {
+            keyboardShown -> if (system > 0) maxOf(system, (20 * d).toInt()) else (14 * d).toInt()
+            HomeSignals.homeInFront -> maxOf(system, (HANDLE_DP * d).toInt())
+            else -> maxOf(system, (34 * d).toInt())
+        }
+    }
+
+    private fun fitStrip() {
+        val v = strip as? StripView ?: return
+        val lp = stripLp ?: return
+        val h = stripPx()
+        if (lp.height == h) return
+        lp.height = h
+        runCatching { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) }
+    }
+
+    /** A tap is on its way through the strip: the strip takes no touches until it has landed. */
+    private var passing = false
+    /** The tap came back to the strip: Android hadn't yet heard that it lets touches through. */
+    private var bounced = false
+
+    /**
+     * A tap on the strip was meant for the app under it (a tab, a button, an icon near the edge):
+     * the strip lets go of touches for a moment and the same tap is made again underneath.
+     */
+    private fun passTap(x: Float, y: Float) {
+        val v = strip as? StripView ?: return
+        val lp = stripLp ?: return
+        if (passing || lockedNow) return
+        val wm = getSystemService(WindowManager::class.java)
+        passing = true
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { wm.updateViewLayout(v, lp) }
+        val back = object : Runnable {
+            override fun run() {
+                main.removeCallbacks(this)
+                if (!passing) return
+                passing = false
+                // Locked meanwhile: the strip stays out of the way, as the lock screen needs.
+                if (lockedNow) return
+                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                runCatching { wm.updateViewLayout(v, lp) }
+            }
+        }
+        // Whatever happens, the strip takes touches again.
+        main.postDelayed(back, 900)
+        // Android needs a frame or two to hear that the strip lets touches through; when it was
+        // slower than that, the tap is made again (up to three times).
+        fun send(tries: Int) {
+            if (!passing || lockedNow) { back.run(); return }
+            bounced = false
+            fun landed() {
+                if (bounced && tries < 3) main.postDelayed({ send(tries + 1) }, 60L * tries) else back.run()
+            }
+            val tap = android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(
+                    android.graphics.Path().apply { moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f)) }, 0, 30))
+                .build()
+            val sent = runCatching {
+                dispatchGesture(tap, object : GestureResultCallback() {
+                    override fun onCompleted(g: android.accessibilityservice.GestureDescription?) = landed()
+                    override fun onCancelled(g: android.accessibilityservice.GestureDescription?) = back.run()
+                }, main)
+            }.getOrDefault(false)
+            android.util.Log.d("NavGesture", "tap passed through: sent=$sent try=$tries")
+            if (!sent) back.run()
+        }
+        main.postDelayed({ send(1) }, 40)
+    }
+
     private fun addStrip(bar: Boolean) {
         if (strip != null) return
         val wm = getSystemService(WindowManager::class.java)
-        val d = resources.displayMetrics.density
-        // Gestures: where Android has its own gesture bar (phones), exactly over it, so app buttons
-        // just above it still take taps; with none (tablets), about the height of the system's own
-        // gesture area, so a thumb starting a little above the very edge still lands on it.
-        // Buttons: the usual navigation bar height.
+        // Gestures: see stripPx. Buttons: the usual navigation bar height.
         val system = if (bar) 0 else systemBarPx()
-        val h = if (bar) barHeightPx() else if (system > 0) maxOf(system, (20 * d).toInt()) else (34 * d).toInt()
+        val h = if (bar) barHeightPx() else stripPx()
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, h,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -766,6 +954,7 @@ class NavGestureService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "Home gestures"
         }
+        keyboardShown = false
         val v: View = if (bar) ButtonBarView(this) else StripView(this).also {
             // Android draws its own line in its bar: a second one of Home's showed above it.
             it.systemLine = system > 0
@@ -784,7 +973,7 @@ class NavGestureService : AccessibilityService() {
         updateForKeyboard()
         NavBar.heightDp = if (bar) (h / resources.displayMetrics.density).toInt() else 0
         // The handle sits 9 dp above the edge and is 5 dp tall: keep the dock a little clear of it.
-        NavBar.handleDp = if (bar) 0 else 22
+        NavBar.handleDp = if (bar) 0 else HANDLE_DP
     }
 
     /**
@@ -1119,6 +1308,8 @@ class NavGestureService : AccessibilityService() {
 
     @Volatile private var recentCache: List<String>? = null
     @Volatile private var recentCacheAt = 0L
+    /** [Snapshots.closings] when it was read: an app closed since is still in it. */
+    @Volatile private var recentCacheClosings = 0
 
     /** The app in front when the finger landed. */
     private var sideFront: String? = null
@@ -1149,8 +1340,9 @@ class NavGestureService : AccessibilityService() {
             worker.execute {
                 // Reading usage history is slow: reuse it for a few seconds of swiping.
                 val now = SystemClock.uptimeMillis()
-                val recent = recentCache?.takeIf { now - recentCacheAt < 4000 }
-                    ?: runCatching { openable(RecentApps.recentPackages(this, 16)).take(10) }.getOrNull()?.also { recentCache = it; recentCacheAt = now }
+                val closings = Snapshots.closings
+                val recent = recentCache?.takeIf { now - recentCacheAt < 4000 && closings == recentCacheClosings }
+                    ?: runCatching { openable(RecentApps.recentPackages(this, 16)).take(10) }.getOrNull()?.also { recentCache = it; recentCacheAt = now; recentCacheClosings = closings }
                     ?: return@execute
                 val l = listOf(front) + recent.filter { it != front }
                 main.post { if (sideFront == front && sideList.isEmpty()) { sideList = l; sideIndex = 0; prefetchSide() } }
@@ -1269,6 +1461,7 @@ class NavGestureService : AccessibilityService() {
         val launch = packageManager.getLaunchIntentForPackage(target)
         if (launch == null) { removeSide(); return }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        if (Snapshots.takeFresh(this, target)) launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         // Android swaps the apps underneath at once (its own slide would show through ours).
         val started = runCatching { startActivity(launch, ActivityOptions.makeCustomAnimation(this, R.anim.stay, R.anim.stay).toBundle()) }.isSuccess
         // Android doesn't always announce an app it brings back to the front: we know which it is.
@@ -1327,6 +1520,17 @@ class NavGestureService : AccessibilityService() {
         private var lineAnim: android.animation.ValueAnimator? = null
         private val hideLine = Runnable { fadeLine(false) }
 
+        /** Over the lock screen the line stays (and does nothing: Android handles the edge there). */
+        var locked = false
+            set(v) { if (field != v) { field = v; invalidate() } }
+
+        fun showLineBriefly() {
+            if (systemLine) return
+            main.removeCallbacks(hideLine)
+            fadeLine(true)
+            main.postDelayed(hideLine, 2500)
+        }
+
         private fun fadeLine(on: Boolean) {
             val to = if (on) 1f else 0f
             if (shown == to && lineAnim == null) return
@@ -1367,6 +1571,8 @@ class NavGestureService : AccessibilityService() {
         var keyboard = false
             set(v) { if (field != v) { field = v; invalidate() } }
 
+        /** This touch is the strip's own tap come back. */
+        private var ignoring = false
         private var x0 = 0f
         private var y0 = 0f
         private var armed = false
@@ -1450,18 +1656,25 @@ class NavGestureService : AccessibilityService() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (systemLine || !showHandle || keyboard || shown <= 0f) return
+            if (systemLine || keyboard && !locked) return
+            val shown = if (locked) 1f else if (showHandle) this.shown else 0f
+            if (shown <= 0f) return
             // iOS's home indicator: a plain rounded line, no outline, dark over light apps and
             // light over dark ones.
             val w = 134 * d
             val h = 5 * d
             val r = RectF((width - w) / 2, height - 8 * d - h, (width + w) / 2, height - 8 * d)
-            pill.color = if (onLight) Color.argb((200 * shown).toInt(), 0, 0, 0) else Color.argb((235 * shown).toInt(), 255, 255, 255)
+            pill.color = if (onLight && !locked) Color.argb((200 * shown).toInt(), 0, 0, 0) else Color.argb((235 * shown).toInt(), 255, 255, 255)
+            // A white line keeps a soft shadow, or it couldn't be seen over a white app.
+            if (onLight && !locked) pill.clearShadowLayer() else pill.setShadowLayer(3 * d, 0f, 0f, Color.argb((110 * shown).toInt(), 0, 0, 0))
             canvas.drawRoundRect(r, h / 2, h / 2, pill)
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            // The strip's own passed-on tap, come back to it: noted (it's sent again), not acted on.
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) ignoring = passing
+            if (ignoring) { bounced = true; return true }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     // Never a gesture over the lock screen, even if the strip hasn't stepped aside yet.
@@ -1564,6 +1777,8 @@ class NavGestureService : AccessibilityService() {
                         this@NavGestureService.side != null -> animateSide(0f, 200) { removeSide() }
                         // Not far enough: the app springs back to full screen.
                         card != null -> animateCard(leave = false, to = 0f, ms = 200) { removeCard() }
+                        // Hardly moved and quickly let go: a tap, for whatever is under the strip.
+                        abs(up) < 10 * d && abs(side) < 10 * d && e.eventTime - e.downTime < 400 -> passTap(e.rawX, e.rawY)
                     }
                     armed = false
                 }
@@ -1660,6 +1875,8 @@ class NavGestureService : AccessibilityService() {
         private const val PERSONALIZE = "com.motorola.personalize"
         /** How long after a sideways switch the next swipe still walks the same app order. */
         private const val SIDE_SESSION_MS = 6000L
+        /** Room kept under the dock for swiping up (see NavBar.handleDp). */
+        private const val HANDLE_DP = 22
 
         const val BAR_DP = 48
         /** A light tick when swipe-and-pause opens Recent apps, like iPhone's soft tap; not a long buzz. */

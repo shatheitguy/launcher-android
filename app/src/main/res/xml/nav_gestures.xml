@@ -3,12 +3,16 @@
      a snapshot of an app's last screen when you swipe away from it (for the App Switcher). Window access is only used to see whether a keyboard window is open,
      so the strip or button bar can step aside; text and controls on screen are never read, except one thing: when a row is tapped in Android's own
      Settings, its title is checked for "Personalize" (Motorola's screen, which can't open without
-     the phone's own launcher), so Home's Settings opens in its place. -->
+     the phone's own launcher), so Home's Settings opens in its place.
+     Performing gestures is only for passing your own tap on the bottom strip to the app under it.
+     View ids are only for telling whether Android's own fingerprint prompt is up, so the strip can
+     get out of its way. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewClicked"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
     android:canTakeScreenshot="true"
     android:description="@string/nav_gestures_description"
     android:notificationTimeout="50" />

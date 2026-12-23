@@ -60,21 +60,39 @@ object RecentApps {
             .setData(android.net.Uri.parse("package:" + context.packageName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    /** Packages of recently used apps, newest first, leaving out home screens and Home itself. */
-    fun recentPackages(context: Context, max: Int = 12): List<String> {
-        if (!hasAccess(context)) return emptyList()
-        Snapshots.load(context)
-        val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
-        val now = System.currentTimeMillis()
-        val events = usm.queryEvents(now - 3L * 24 * 60 * 60 * 1000, now)
-        val out = ArrayList<Pair<String, Long>>()
+    /** Every app coming to the front over the last three days, as far as read ([historyTo]). */
+    private val history = ArrayList<Pair<String, Long>>()
+    private var historyTo = 0L
+
+    /**
+     * The last three days' history. Reading it all takes Android a good part of a second, during
+     * which Recent apps had no cards to show: only what's new since last time is read.
+     */
+    private fun history(usm: UsageStatsManager, now: Long): List<Pair<String, Long>> = synchronized(history) {
+        val oldest = now - 3L * 24 * 60 * 60 * 1000
+        // The clock was turned back: start over.
+        if (historyTo > now) { history.clear(); historyTo = 0L }
+        // A little overlap: Android may note an app a moment late.
+        val from = maxOf(oldest, historyTo - 10_000)
+        history.removeAll { it.second >= from || it.second < oldest }
+        val events = usm.queryEvents(from, now) ?: return@synchronized history.toList()
         val e = UsageEvents.Event()
         @Suppress("DEPRECATION")
         val resumed = if (Build.VERSION.SDK_INT >= 29) UsageEvents.Event.ACTIVITY_RESUMED else UsageEvents.Event.MOVE_TO_FOREGROUND
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == resumed && e.timeStamp > Snapshots.clearedAt) out += e.packageName to e.timeStamp
+            if (e.eventType == resumed) history += e.packageName to e.timeStamp
         }
+        historyTo = now
+        history.toList()
+    }
+
+    /** Packages of recently used apps, newest first, leaving out home screens and Home itself. */
+    fun recentPackages(context: Context, max: Int = 12): List<String> {
+        if (!hasAccess(context)) return emptyList()
+        Snapshots.load(context)
+        val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
+        val out = ArrayList(history(usm, System.currentTimeMillis()).filter { it.second > Snapshots.clearedAt })
         if (homeSettingsAt > Snapshots.clearedAt) out += HOME_SETTINGS to homeSettingsAt
         val clones = clonePackages(context)
         if (clones.isNotEmpty()) {

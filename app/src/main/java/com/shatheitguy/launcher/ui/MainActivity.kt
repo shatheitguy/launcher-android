@@ -129,11 +129,21 @@ class MainActivity : ComponentActivity(), LauncherHost {
             ui.blurAvailable = windowManager.isCrossWindowBlurEnabled
             windowManager.addCrossWindowBlurEnabledListener(mainExecutor) { ui.blurAvailable = it }
         }
+        // Swiping up from the edge brings Android's line back: it goes again a moment later.
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, insets ->
+            if (insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars())) {
+                v.removeCallbacks(rehideLine); v.postDelayed(rehideLine, 1200)
+            }
+            androidx.core.view.ViewCompat.onApplyWindowInsets(v, insets)
+        }
         lifecycleScope.launch {
             // Edit mode: the + and Done buttons take the status bar's place, as on iOS.
             snapshotFlow { ui.jiggle || ui.editPages }.collect { edit ->
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    // (Otherwise the default: with Android's line hidden, Back from the screen's
+                    // edge only keeps working that way.)
+                    systemBarsBehavior = if (edit) androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    else androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
                     if (edit) hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
                     else show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
                 }
@@ -161,6 +171,7 @@ class MainActivity : ComponentActivity(), LauncherHost {
         super.onResume()
         inFront = true
         com.shatheitguy.launcher.nav.HomeSignals.homeInFront = true
+        hideHomeLine()
         if (leftForApp) { leftForApp = false; ui.launching = false; ui.returnCount++ }
         ui.resumeCount++
         vm.layoutTransfer(getExternalFilesDir(null))
@@ -180,6 +191,19 @@ class MainActivity : ComponentActivity(), LauncherHost {
         if (ui.settingsOpen) noteSettings()
         inFront = false
     }
+
+    /**
+     * As on iOS there's no line along the bottom of the Home Screen: Android's is hidden while Home
+     * is in front, and is back with every app. Only with gestures; button bars stay.
+     */
+    private fun hideHomeLine() {
+        val gestures = runCatching { android.provider.Settings.Secure.getInt(contentResolver, "navigation_mode") }.getOrDefault(0) == 2
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val nav = androidx.core.view.WindowInsetsCompat.Type.navigationBars()
+        if (gestures) bars.hide(nav) else bars.show(nav)
+    }
+
+    private val rehideLine = Runnable { if (inFront) hideHomeLine() }
 
     /** Home is the screen in front (between onResume and onPause). */
     private var inFront = false

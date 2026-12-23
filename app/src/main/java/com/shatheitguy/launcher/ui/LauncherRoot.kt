@@ -54,7 +54,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -183,8 +183,10 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val topInset = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
     // Home's own 3-button bar isn't a system navigation bar, so make room for it explicitly.
+    // (Ignoring visibility: Android's line is hidden on the Home Screen, and the dock mustn't drop.)
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val bottomInset = maxOf(
-        with(density) { WindowInsets.navigationBars.getBottom(this).toDp() },
+        with(density) { WindowInsets.navigationBarsIgnoringVisibility.getBottom(this).toDp() },
         com.shatheitguy.launcher.nav.NavBar.heightDp.dp,
         com.shatheitguy.launcher.nav.NavBar.handleDp.dp,
     )
@@ -249,6 +251,15 @@ fun LauncherRoot(vm: LauncherViewModel, ui: UiState, host: LauncherHost) {
         LaunchedEffect(pagerState, homePages) {
             snapshotFlow { pagerState.settledPage }.collect { p ->
                 com.shatheitguy.launcher.nav.HomeSignals.homePage = if (p >= homePages) 0 else p
+            }
+        }
+        LaunchedEffect(Unit) {
+            com.shatheitguy.launcher.nav.HomeSignals.nothingOverHome = { !ui.anyOverlay }
+            snapshotFlow { ui.anyOverlay }.collectLatest { over ->
+                if (over) com.shatheitguy.launcher.nav.HomeSignals.onHomeCovered?.invoke()
+                // Clear again only once whatever was over Home has finished fading out.
+                if (!over) kotlinx.coroutines.delay(250)
+                com.shatheitguy.launcher.nav.HomeSignals.homeClear = !over
             }
         }
         LaunchedEffect(pagerState, m.spec.isLandscape) {

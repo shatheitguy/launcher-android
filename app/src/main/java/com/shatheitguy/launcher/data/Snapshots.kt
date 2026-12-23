@@ -40,6 +40,10 @@ object Snapshots {
     /** Apps closed from the switcher, and when; they come back once used again. */
     val dismissed = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** Goes up with every app closed: lists of recent apps read before that are out of date. */
+    @Volatile var closings = 0
+        private set
+
     /** "Clear all": every app used before this moment stays out until used again. */
     @Volatile var clearedAt = 0L
         private set
@@ -85,6 +89,22 @@ object Snapshots {
         return out
     }
 
+    /**
+     * Apps closed from Recent apps and not opened since. Android keeps a closed app's screens, and
+     * only the phone's own launcher may remove them, so the app came back on the page it was left
+     * on: Home opens these from their first screen instead. Kept across Home restarting.
+     */
+    private const val FRESH = "fresh:"
+    fun startFreshNext(context: Context, pkg: String) = prefs(context).edit().putBoolean(FRESH + pkg, true).apply()
+
+    /** [pkg] was closed and is being opened now: true once, then it opens as usual again. */
+    fun takeFresh(context: Context, pkg: String): Boolean {
+        val p = prefs(context)
+        if (!p.contains(FRESH + pkg)) return false
+        p.edit().remove(FRESH + pkg).apply()
+        return true
+    }
+
     fun clearAll(context: Context) {
         clearedAt = System.currentTimeMillis()
         dismissed.clear()
@@ -96,6 +116,7 @@ object Snapshots {
     fun dismiss(context: Context, pkg: String) {
         val now = System.currentTimeMillis()
         dismissed[pkg] = now
+        closings++
         order.remove(pkg)
         shots.remove(pkg)
         val f = file(context, pkg)

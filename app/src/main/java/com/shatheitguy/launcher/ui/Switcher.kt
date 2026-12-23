@@ -97,9 +97,11 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
         // apps starts closing, Home is drawn again so it's there as the picture fades.
         androidx.compose.runtime.DisposableEffect(Unit) { onDispose { ui.homeCovered = false } }
         LaunchedEffect(ui.switcherOpen) { if (!ui.switcherOpen) ui.homeCovered = false }
+        // The cards are there: until then the swipe's own card stays, or its place was empty for a moment.
+        val listed = remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             var n = 0
-            while ((!view.hasWindowFocus() || (backdrop != null && !backdropDrawn.get())) && n++ < 40) androidx.compose.runtime.withFrameNanos { }
+            while ((!view.hasWindowFocus() || !listed.value || (backdrop != null && !backdropDrawn.get())) && n++ < 90) androidx.compose.runtime.withFrameNanos { }
             androidx.compose.runtime.withFrameNanos { }
             androidx.compose.runtime.withFrameNanos { }
             // Android's blur of the wallpaper behind Home's window comes in a moment after Home is
@@ -122,7 +124,7 @@ fun SwitcherOverlay(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: M
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (fromApp == null) 1f else (zoom.value * 1.6f - 0.3f).coerceIn(0f, 1f) }) {
-            SwitcherContent(vm, ui, host, m, slideIn = fromApp == null && !handedOver)
+            SwitcherContent(vm, ui, host, m, slideIn = fromApp == null && !handedOver) { listed.value = true }
         }
         if (fromApp != null && zoom.value < 0.995f) ZoomingApp(fromApp, zoom.value)
     }
@@ -157,32 +159,46 @@ private fun ZoomingApp(shot: androidx.compose.ui.graphics.ImageBitmap, t: Float)
 }
 
 @Composable
-private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, slideIn: Boolean) {
+private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHost, m: Metrics, slideIn: Boolean, onListed: () -> Unit) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(RecentApps.hasAccess(context)) }
     var recent by remember { mutableStateOf<List<AppInfo>?>(null) }
+    var wasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(ui.switcherOpen, ui.resumeCount) {
+        // On its way out: the cards stay as they are while they fade.
+        if (!ui.switcherOpen) { wasOpen = false; return@LaunchedEffect }
+        // Opened again before it had quite gone (Home was left in between): not last time's cards.
+        if (!wasOpen) { wasOpen = true; recent = null }
+        val openedAt = System.currentTimeMillis()
         access = RecentApps.hasAccess(context)
+        if (!access) onListed()
         val pkgs = withContext(Dispatchers.IO) { RecentApps.recentPackages(context) }
-        // Previews saved before Home last restarted.
+        // Previews saved before Home last restarted. The cards in view first; the rest follow.
         val missing = pkgs.filter { it !in Snapshots.shots }
-        if (missing.isNotEmpty()) {
-            val saved = withContext(Dispatchers.IO) { Snapshots.readFromDisk(context, missing) }
-            saved.forEach { (pkg, img) -> if (pkg !in Snapshots.shots) Snapshots.put(pkg, img) }
+        suspend fun fetch(some: List<String>) {
+            if (some.isEmpty()) return
+            val saved = withContext(Dispatchers.IO) { Snapshots.readFromDisk(context, some) }
+            // One closed meanwhile stays closed.
+            saved.forEach { (pkg, img) -> if (pkg !in Snapshots.shots && (Snapshots.dismissed[pkg] ?: 0L) < openedAt) Snapshots.put(pkg, img) }
         }
+        val near = pkgs.take(3)
+        fetch(missing.filter { it in near })
         val byPkg = vm.apps.filter { !it.isWorkProfile }.groupBy { it.pkg }
         // Home's own Settings, as its own card: Home's icon, named Settings.
         val settings = withContext(Dispatchers.IO) { vm.repo.selfApp() }?.let {
             it.copy(label = "Settings", component = android.content.ComponentName(RecentApps.HOME_SETTINGS, "settings"))
         }
         val others = vm.apps.filter { it.isWorkProfile }.groupBy { it.pkg }
-        recent = pkgs.mapNotNull {
+        // One closed while this was being read stays closed (it came back for a moment otherwise).
+        recent = pkgs.filter { (Snapshots.dismissed[it] ?: 0L) < openedAt }.mapNotNull {
             when {
                 it == RecentApps.HOME_SETTINGS -> settings
                 it.endsWith(RecentApps.CLONE) -> others[it.removeSuffix(RecentApps.CLONE)]?.firstOrNull()
                 else -> byPkg[it]?.firstOrNull()
             }
         }
+        onListed()
+        fetch(missing.filter { it !in near })
     }
     val p = palette()
     val title = TextStyle(fontFamily = Inter, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -231,6 +247,8 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
                         val mode = runCatching { context.getSystemService(android.media.AudioManager::class.java).mode }.getOrDefault(0)
                         if (mode == android.media.AudioManager.MODE_RINGTONE || mode == android.media.AudioManager.MODE_IN_CALL ||
                             mode == android.media.AudioManager.MODE_IN_COMMUNICATION) return@Thread
+                        // Next time it opens from its first screen, not the page it was left on.
+                        Snapshots.startFreshNext(context, pkg)
                         val am = context.getSystemService(android.app.ActivityManager::class.java)
                         // A player keeps its process alive while it plays: stop the music first,
                         // give it a moment to wind down its service, then the process can go.
@@ -282,8 +300,12 @@ private fun SwitcherCarousel(
         }
         val last = (apps.size - 1).coerceAtLeast(0).toFloat()
         // A card closed at the end of the stack: slide back onto the last one left.
+        // (Not as the cards first sweep in: with two apps this stopped them on the second card.)
+        var count by remember { mutableStateOf(apps.size) }
         LaunchedEffect(apps.size) {
-            if (pos.value > last) pos.animateTo(last, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f))
+            val fewer = apps.size < count
+            count = apps.size
+            if (fewer && pos.value > last) pos.animateTo(last, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f))
         }
         Box(
             Modifier

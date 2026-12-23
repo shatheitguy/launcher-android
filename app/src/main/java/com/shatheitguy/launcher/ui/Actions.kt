@@ -36,9 +36,27 @@ object Actions {
 
     private fun Rect.toAndroid() = android.graphics.Rect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
 
+    /**
+     * Opens an app that was closed in Recent apps from its first screen, dropping the screens
+     * Android kept for it. False if it couldn't (it then opens the usual way).
+     */
+    private fun launchFresh(context: Context, app: AppInfo, view: View?, bounds: Rect?): Boolean = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .apply { sourceBounds = bounds?.toAndroid() },
+            options(view, bounds),
+        )
+    }.isSuccess
+
     fun launch(context: Context, app: AppInfo, view: View?, bounds: Rect?): Boolean = try {
-        context.getSystemService(LauncherApps::class.java)
-            .startMainActivity(app.component, app.user, bounds?.toAndroid(), options(view, bounds))
+        // (Android offers this for this profile's own apps only, not for clones.)
+        val fresh = app.user == android.os.Process.myUserHandle() &&
+            com.shatheitguy.launcher.data.Snapshots.takeFresh(context, app.pkg) && launchFresh(context, app, view, bounds)
+        if (!fresh) {
+            context.getSystemService(LauncherApps::class.java)
+                .startMainActivity(app.component, app.user, bounds?.toAndroid(), options(view, bounds))
+        }
         true
     } catch (e: Exception) {
         Toast.makeText(context, "Can't open ${app.label}", Toast.LENGTH_SHORT).show()
