@@ -206,6 +206,12 @@ private fun SwitcherContent(vm: LauncherViewModel, ui: UiState, host: LauncherHo
         Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.38f))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (recent != null) com.shatheitguy.launcher.nav.HomeSignals.onSwitcherTouched?.invoke()
+                }
+            }
             .clickable(remember { MutableInteractionSource() }, null) { ui.switcherOpen = false },
         contentAlignment = Alignment.Center,
     ) {

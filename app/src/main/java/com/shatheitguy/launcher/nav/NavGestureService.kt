@@ -104,6 +104,13 @@ class NavGestureService : AccessibilityService() {
         HomeSignals.onLeavingHome = { homeLeft(); clearOverlays() }
         HomeSignals.onHomeIdle = { fitStrip(); captureHome() }
         HomeSignals.onHomeCovered = { homeLeft() }
+        HomeSignals.onSwitcherTouched = {
+            if (awaitingSwitcher) {
+                awaitingSwitcher = false
+                main.removeCallbacks(switcherGiveUp)
+                removeCard()
+            }
+        }
         HomeSignals.homeBlurNow = { homeBlurFor(screenSideways()) }
         super.onServiceConnected()
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, navObserver)
@@ -824,6 +831,7 @@ class NavGestureService : AccessibilityService() {
         HomeSignals.onLeavingHome = null
         HomeSignals.onHomeIdle = null
         HomeSignals.onHomeCovered = null
+        HomeSignals.onSwitcherTouched = null
         HomeSignals.onHomeDrawn = null
         runCatching { unregisterReceiver(screenReceiver) }
         removeCard()

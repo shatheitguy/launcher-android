@@ -10,6 +10,13 @@ object HomeSignals {
     fun switcherDrawn() { onSwitcherDrawn?.invoke() }
 
     /**
+     * A finger has landed on Recent apps, its cards being there: the swipe's own card, if still over
+     * them, goes at once. It stayed for up to a second otherwise, so an app flicked away quickly was
+     * still to be seen (in that card), and then vanished, like a ghost. Main thread.
+     */
+    @Volatile var onSwitcherTouched: (() -> Unit)? = null
+
+    /**
      * Recent apps taken over from a swipe: the blurred picture of Home the swipe's card showed
      * behind it. Home's own blur can't reach the wallpaper (Android draws it, sharp, under Home's
      * window), so Recent apps lays this picture behind its cards instead: nothing changes at the
